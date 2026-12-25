@@ -1,0 +1,10 @@
+{
+  "platform": "android",
+  "kind": "android",
+  "name": "Hermes Agent",
+  "slug": "hermes-agent",
+  "package": "id.my.qorvanta.hermes",
+  "bundle": "id.my.qorvanta.hermes",
+  "versionCode": 1,
+  "keySha256": "2A:77:DB:C6:6B:47:02:D5:02:07:D7:25:01:0B:F5:1A:9D:A4:53:1D:BB:E8:CF:AD:98:C6:0E:71:02:5B:C4:8A"
+}
