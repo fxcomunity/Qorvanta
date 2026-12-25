@@ -61,7 +61,9 @@ Route::middleware(['auth', 'workspace.active'])->group(function (): void {
     // Agents
     Route::get('/agents', [AgentController::class, 'index'])->name('agents.index');
     Route::post('/agents/run', [AgentController::class, 'run'])->name('agents.run');
+    Route::post('/agents/clear-failed', [AgentController::class, 'clearFailed'])->name('agents.clear-failed');
     Route::post('/agents/{agentRun}/cancel', [AgentController::class, 'cancel'])->name('agents.cancel');
+    Route::delete('/agents/{agentRun}', [AgentController::class, 'destroy'])->name('agents.destroy');
 
     // Scheduled Tasks
     Route::get('/tasks', [ScheduledTaskController::class, 'index'])->name('tasks.index');

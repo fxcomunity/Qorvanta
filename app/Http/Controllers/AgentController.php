@@ -65,6 +65,13 @@ class AgentController extends Controller
             ->where('id', $validated['provider_id'])
             ->firstOrFail();
 
+        if (($provider->key_storage_mode ?? 'client') === 'client' && empty($validated['client_api_key'])) {
+            return response()->json([
+                'ok' => false,
+                'message' => 'Client API key belum diisi di browser ini. Klik "Set Client Key" di atas atau atur di halaman Models.',
+            ], 422);
+        }
+
         $selectedModel = ! empty($validated['model']) ? $validated['model'] : $provider->default_model;
 
         $conversation = Conversation::create([
@@ -118,5 +125,30 @@ class AgentController extends Controller
         }
 
         return redirect()->route('agents.index')->with('status', "Agent run #{$agentRun->id} cancelled.");
+    }
+
+    public function destroy(Request $request, AgentRun $agentRun): RedirectResponse
+    {
+        /** @var Workspace $workspace */
+        $workspace = $request->attributes->get('workspace');
+        abort_unless($agentRun->workspace_id === $workspace->id, 403);
+
+        $id = $agentRun->id;
+        $agentRun->delete();
+
+        return redirect()->route('agents.index')->with('status', "Agent run #{$id} deleted.");
+    }
+
+    public function clearFailed(Request $request): RedirectResponse
+    {
+        /** @var Workspace $workspace */
+        $workspace = $request->attributes->get('workspace');
+
+        $deleted = AgentRun::query()
+            ->where('workspace_id', $workspace->id)
+            ->whereIn('status', [AgentRun::STATUS_FAILED, AgentRun::STATUS_CANCELLED])
+            ->delete();
+
+        return redirect()->route('agents.index')->with('status', "Cleared {$deleted} failed/cancelled agent run(s).");
     }
 }

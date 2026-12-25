@@ -6,6 +6,7 @@ use App\AI\Tools\BuiltIn\CalculatorTool;
 use App\AI\Tools\BuiltIn\DateTimeTool;
 use App\AI\Tools\BuiltIn\DocumentSummarizerTool;
 use App\AI\Tools\BuiltIn\FileReaderTool;
+use App\AI\Tools\BuiltIn\ScheduleTaskTool;
 use App\AI\Tools\BuiltIn\TextProcessingTool;
 use App\AI\Tools\BuiltIn\WebSearchTool;
 use App\AI\Tools\Contracts\ToolInterface;
@@ -39,6 +40,7 @@ class ToolRegistry
             new WebSearchTool(),
             new FileReaderTool(),
             new DocumentSummarizerTool(),
+            new ScheduleTaskTool(),
         ] as $tool) {
             $this->register($tool);
         }

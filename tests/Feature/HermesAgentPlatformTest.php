@@ -423,4 +423,60 @@ class HermesAgentPlatformTest extends TestCase
         $this->assertSame('Muhammad Rizki Sumantri', $admin->name);
         $this->assertTrue(password_verify('140306', $admin->password));
     }
+
+    public function test_schedule_task_tool_and_agent_run_management_actions(): void
+    {
+        $user = User::factory()->create();
+        $this->actingAs($user)->get(route('dashboard'))->assertOk();
+        $workspace = Workspace::where('owner_id', $user->id)->firstOrFail();
+
+        $tool = new \App\AI\Tools\BuiltIn\ScheduleTaskTool();
+        $res = $tool->execute([
+            'name' => 'Notif Halo Jam 7 Pagi',
+            'cron_expression' => '0 7 * * *',
+            'timezone' => 'Asia/Jakarta',
+            'prompt' => 'Halo! Ini pengingat jam 7 pagi.',
+        ], [
+            'workspace_id' => $workspace->id,
+            'user_id' => $user->id,
+        ]);
+
+        $this->assertSame('active', $res['status']);
+        $this->assertDatabaseHas('scheduled_tasks', [
+            'workspace_id' => $workspace->id,
+            'name' => 'Notif Halo Jam 7 Pagi',
+            'cron_expression' => '0 7 * * *',
+            'timezone' => 'Asia/Jakarta',
+        ]);
+
+        // Missing client key returns 422 before creating a failed AgentRun.
+        $provider = ModelProvider::create([
+            'workspace_id' => $workspace->id,
+            'user_id' => $user->id,
+            'name' => '100MilionSeek',
+            'driver' => 'compatible',
+            'base_url' => 'https://100milionseek.top/v1',
+            'key_storage_mode' => 'client',
+            'default_model' => 'deepseek-v4.1-flash-free',
+            'is_active' => true,
+        ]);
+
+        $this->postJson(route('agents.run'), [
+            'goal' => 'Test goal',
+            'provider_id' => $provider->id,
+        ])->assertStatus(422);
+
+        $this->assertSame(0, \App\Models\AgentRun::count());
+
+        $failedRun = \App\Models\AgentRun::create([
+            'workspace_id' => $workspace->id,
+            'user_id' => $user->id,
+            'status' => \App\Models\AgentRun::STATUS_FAILED,
+            'goal' => 'Failed test run',
+            'error_message' => 'Provider [compatible] HTTP 403',
+        ]);
+
+        $this->post(route('agents.clear-failed'))->assertRedirect(route('agents.index'));
+        $this->assertDatabaseMissing('agent_runs', ['id' => $failedRun->id]);
+    }
 }
