@@ -1,0 +1,171 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\AgentRun;
+use App\Models\AuditLog;
+use App\Models\Conversation;
+use App\Models\UsageLedger;
+use App\Models\User;
+use App\Models\Workspace;
+use App\Services\AuditLogService;
+use App\Services\DashboardStatsService;
+use App\Services\JwtService;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Schema;
+use Illuminate\View\View;
+use Throwable;
+
+class AdminController extends Controller
+{
+    public function __construct(
+        private readonly DashboardStatsService $statsService,
+        private readonly AuditLogService $auditLogService,
+        private readonly JwtService $jwtService,
+    ) {}
+
+    public function index(Request $request): View
+    {
+        $actor = $request->user();
+
+        $users = User::query()
+            ->withCount(['ownedWorkspaces', 'workspaces'])
+            ->orderBy('id')
+            ->get();
+
+        $workspaces = Workspace::query()
+            ->with('owner:id,name,email,role')
+            ->withCount(['conversations', 'agentRuns', 'memories', 'skills'])
+            ->latest('id')
+            ->limit(25)
+            ->get();
+
+        $recentAudits = AuditLog::query()
+            ->with('user:id,name,email,role')
+            ->latest('id')
+            ->limit(20)
+            ->get();
+
+        $schemaChecks = [
+            'user_key_tokens' => $this->jwtService->isTableReady(),
+            'skills_extended' => Schema::hasColumn('skills', 'source_type'),
+            'usage_key_tracking' => Schema::hasColumn('usage_ledgers', 'key_fingerprint'),
+            'provider_client_mode' => Schema::hasColumn('model_providers', 'key_storage_mode'),
+        ];
+
+        return view('admin.index', [
+            'actor' => $actor,
+            'users' => $users,
+            'workspaces' => $workspaces,
+            'recentAudits' => $recentAudits,
+            'schemaChecks' => $schemaChecks,
+            'hasPendingSchema' => in_array(false, $schemaChecks, true),
+            'system' => $this->statsService->systemStatus(),
+            'platformStats' => [
+                'users' => $users->count(),
+                'admins' => $users->where('role', 'admin')->count(),
+                'owners' => $users->where('role', 'owner')->count(),
+                'workspaces' => Workspace::count(),
+                'conversations' => Conversation::count(),
+                'agent_runs' => AgentRun::count(),
+                'total_tokens' => (int) UsageLedger::sum('total_tokens'),
+            ],
+        ]);
+    }
+
+    public function updateUserRole(Request $request, User $user): RedirectResponse
+    {
+        $actor = $request->user();
+
+        $validated = $request->validate([
+            'role' => ['required', 'in:member,owner,admin'],
+        ]);
+
+        $newRole = $validated['role'];
+
+        if ($user->id === $actor->id && $newRole !== $actor->role) {
+            return back()->withErrors(['role' => 'You cannot change your own role from this panel.']);
+        }
+
+        if (! $actor->isAdmin() && ($newRole === 'admin' || $user->isAdmin())) {
+            abort(403, 'Only an Admin can assign or modify the admin role.');
+        }
+
+        $oldRole = $user->role;
+        $user->update(['role' => $newRole]);
+
+        $this->auditLogService->record(
+            action: 'admin.user_role_updated',
+            user: $actor,
+            auditable: $user,
+            context: [
+                'target_user_id' => $user->id,
+                'target_email' => $user->email,
+                'old_role' => $oldRole,
+                'new_role' => $newRole,
+            ],
+            request: $request,
+        );
+
+        return redirect()
+            ->route('admin.index')
+            ->with('status', "Updated {$user->name} ({$user->email}) role from {$oldRole} to {$newRole}.");
+    }
+
+    public function toggleUserActive(Request $request, User $user): RedirectResponse
+    {
+        $actor = $request->user();
+
+        if ($user->id === $actor->id) {
+            return back()->withErrors(['user' => 'You cannot deactivate your own account.']);
+        }
+
+        if (! $actor->isAdmin() && $user->isAdmin()) {
+            abort(403, 'Only an Admin can modify an admin account.');
+        }
+
+        $user->update(['is_active' => ! $user->is_active]);
+
+        $this->auditLogService->record(
+            action: 'admin.user_status_toggled',
+            user: $actor,
+            auditable: $user,
+            context: [
+                'target_user_id' => $user->id,
+                'is_active' => $user->is_active,
+            ],
+            request: $request,
+        );
+
+        return redirect()
+            ->route('admin.index')
+            ->with('status', $user->name.' is now '.($user->is_active ? 'active' : 'deactivated').'.');
+    }
+
+    public function runMigrations(Request $request): RedirectResponse
+    {
+        $actor = $request->user();
+
+        try {
+            Artisan::call('migrate', ['--force' => true]);
+            $output = trim(Artisan::output()) ?: 'Migrations completed.';
+
+            $this->auditLogService->record(
+                action: 'admin.migrations_executed',
+                user: $actor,
+                context: ['output' => mb_substr($output, 0, 500)],
+                request: $request,
+            );
+
+            return redirect()
+                ->route('admin.index')
+                ->with('status', 'Database migrations executed: '.$output);
+        } catch (Throwable $e) {
+            return redirect()
+                ->route('admin.index')
+                ->withErrors(['migrations' => 'Migration failed: '.$e->getMessage()]);
+        }
+    }
+}

@@ -1,0 +1,426 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\AI\Providers\AIProviderFactory;
+use App\AI\Tools\BuiltIn\CalculatorTool;
+use App\Models\Conversation;
+use App\Models\ModelProvider;
+use App\Models\Skill;
+use App\Models\User;
+use App\Models\UserKeyToken;
+use App\Models\Workspace;
+use App\Services\JwtService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
+use Tests\TestCase;
+
+class HermesAgentPlatformTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_admin_sql_seed_contains_expected_user_and_valid_bcrypt_hash(): void
+    {
+        $sql = file_get_contents(database_path('sql/create_admin_user.sql'));
+
+        $this->assertNotFalse($sql);
+        $this->assertStringContainsString('Muhammad Rizki Sumantri', $sql);
+        $this->assertStringContainsString('19250779@bsi.ac.id', $sql);
+        $this->assertStringContainsString("'admin'", $sql);
+
+        preg_match('/\$2y\$12\$[A-Za-z0-9\.\/]{53}/', $sql, $matches);
+        $this->assertNotEmpty($matches);
+        $this->assertTrue(password_verify('140306', $matches[0]));
+    }
+
+    public function test_jwt_house_key_auto_login_and_revocation_flow(): void
+    {
+        $user = User::factory()->create(['role' => 'admin']);
+        /** @var JwtService $jwtService */
+        $jwtService = app(JwtService::class);
+
+        $issued = $jwtService->issueForUser($user, 'Test Laptop Key', 30);
+        $jwt = $issued['jwt'];
+        /** @var UserKeyToken $record */
+        $record = $issued['record'];
+
+        // Tampered JWT must fail.
+        $this->postJson(route('auth.jwt-login'), ['jwt' => $jwt.'tamper'])
+            ->assertStatus(401)
+            ->assertJson(['authenticated' => false]);
+
+        // Valid JWT auto-logs user in.
+        $this->postJson(route('auth.jwt-login'), ['jwt' => $jwt])
+            ->assertOk()
+            ->assertJson([
+                'authenticated' => true,
+                'redirect' => route('dashboard'),
+            ]);
+
+        $this->assertAuthenticatedAs($user);
+
+        // Logout and revoke key; subsequent auto-login must be rejected.
+        $this->post(route('logout'));
+        $this->assertGuest();
+
+        $jwtService->revoke($record);
+
+        $this->postJson(route('auth.jwt-login'), ['jwt' => $jwt])
+            ->assertStatus(401);
+    }
+
+    public function test_client_side_api_key_is_never_persisted_in_database(): void
+    {
+        $user = User::factory()->create();
+        $this->actingAs($user)->get(route('dashboard'))->assertOk();
+
+        $rawKey = 'sk-client-secret-key-9988776655';
+        $fingerprint = AIProviderFactory::fingerprint($rawKey);
+        $hint = AIProviderFactory::maskHint($rawKey);
+
+        $this->post(route('models.store'), [
+            'name' => 'OpenAI Client Vault',
+            'driver' => 'openai',
+            'base_url' => 'https://api.openai.com/v1',
+            'default_model' => 'gpt-4o-mini',
+            'key_storage_mode' => 'client',
+            'api_key' => $rawKey, // Even if sent, client mode must NOT persist it.
+            'key_fingerprint' => $fingerprint,
+            'key_hint' => $hint,
+            'is_default' => '1',
+        ])->assertRedirect(route('models.index'));
+
+        $provider = ModelProvider::firstOrFail();
+
+        $this->assertSame('client', $provider->key_storage_mode);
+        $this->assertNull($provider->api_key_encrypted);
+        $this->assertSame($fingerprint, $provider->key_fingerprint);
+        $this->assertSame($hint, $provider->key_hint);
+    }
+
+    public function test_github_skill_import_and_catalog_search(): void
+    {
+        $user = User::factory()->create();
+        $this->actingAs($user)->get(route('dashboard'))->assertOk();
+
+        Http::fake([
+            'https://raw.githubusercontent.com/hermes-demo/skills/main/SKILL.md' => Http::response(
+                "---\nname: SQL Tuner\ndescription: Optimizes PostgreSQL queries cleanly.\nallowed_tools: [calculator, text_processing]\ntags: [postgres, sql]\n---\n\nAlways inspect query plans before suggesting indexes.",
+                200
+            ),
+            'https://api.github.com/*' => Http::response(['items' => []], 200),
+        ]);
+
+        $this->post(route('skills.import-github'), [
+            'github_url' => 'https://github.com/hermes-demo/skills',
+        ])->assertRedirect(route('skills.index'));
+
+        $skill = Skill::where('name', 'SQL Tuner')->firstOrFail();
+        $this->assertSame('github', $skill->source_type);
+        $this->assertSame(['calculator', 'text_processing'], $skill->allowed_tools);
+
+        // Install from built-in catalog and search.
+        $this->post(route('skills.install-catalog'), [
+            'slug' => 'deep-researcher',
+        ])->assertRedirect(route('skills.index'));
+
+        $this->get(route('skills.index', ['q' => 'SQL', 'github' => 0]))
+            ->assertOk()
+            ->assertSee('SQL Tuner');
+    }
+
+    public function test_calculator_tool_and_agent_loop_execute_multi_step_tool_calling_with_realtime_usage(): void
+    {
+        $calc = new CalculatorTool();
+        $this->assertSame(23, $calc->execute(['expression' => '(10 + 5) + 4 * 2'])['result']);
+
+        $user = User::factory()->create();
+        $this->actingAs($user)->get(route('dashboard'))->assertOk();
+        $workspace = Workspace::where('owner_id', $user->id)->firstOrFail();
+
+        $clientApiKey = 'sk-or-v1-live-client-key-4321';
+        $provider = ModelProvider::create([
+            'workspace_id' => $workspace->id,
+            'user_id' => $user->id,
+            'name' => 'OpenAI Test',
+            'driver' => 'openai',
+            'base_url' => 'https://api.openai.com/v1',
+            'key_storage_mode' => 'client',
+            'key_fingerprint' => AIProviderFactory::fingerprint($clientApiKey),
+            'key_hint' => AIProviderFactory::maskHint($clientApiKey),
+            'default_model' => 'gpt-4o-mini',
+            'is_active' => true,
+            'is_default' => true,
+        ]);
+
+        $conversation = Conversation::create([
+            'workspace_id' => $workspace->id,
+            'user_id' => $user->id,
+            'model_provider_id' => $provider->id,
+            'title' => 'New Agent Session',
+            'model' => 'gpt-4o-mini',
+        ]);
+
+        Http::fakeSequence('https://api.openai.com/v1/chat/completions')
+            ->push([
+                'model' => 'gpt-4o-mini',
+                'choices' => [[
+                    'finish_reason' => 'tool_calls',
+                    'message' => [
+                        'role' => 'assistant',
+                        'content' => null,
+                        'tool_calls' => [[
+                            'id' => 'call_calc_1',
+                            'type' => 'function',
+                            'function' => [
+                                'name' => 'calculator',
+                                'arguments' => json_encode(['expression' => '144 / 12 + 8']),
+                            ],
+                        ]],
+                    ],
+                ]],
+                'usage' => ['prompt_tokens' => 120, 'completion_tokens' => 25, 'total_tokens' => 145],
+            ], 200)
+            ->push([
+                'model' => 'gpt-4o-mini',
+                'choices' => [[
+                    'finish_reason' => 'stop',
+                    'message' => [
+                        'role' => 'assistant',
+                        'content' => 'Hasil perhitungan (144 / 12 + 8) adalah 20.',
+                    ],
+                ]],
+                'usage' => ['prompt_tokens' => 180, 'completion_tokens' => 30, 'total_tokens' => 210],
+            ], 200);
+
+        $response = $this->postJson(route('chat.send', $conversation), [
+            'message' => 'Hitung 144 / 12 + 8 pakai calculator.',
+            'provider_id' => $provider->id,
+            'model' => 'gpt-4o-mini',
+            'client_api_key' => $clientApiKey,
+        ]);
+
+        $response->assertOk()
+            ->assertJson([
+                'ok' => true,
+                'assistant_message' => [
+                    'content' => 'Hasil perhitungan (144 / 12 + 8) adalah 20.',
+                    'total_tokens' => 355,
+                ],
+                'agent_run' => [
+                    'status' => 'completed',
+                    'iterations' => 2,
+                ],
+                'usage_totals' => [
+                    'total_tokens' => 355,
+                    'requests_count' => 2,
+                ],
+            ]);
+
+        $this->assertDatabaseHas('tool_executions', [
+            'workspace_id' => $workspace->id,
+            'tool_name' => 'calculator',
+            'status' => 'completed',
+        ]);
+
+        // Realtime usage endpoint must reflect the client API key fingerprint & hint.
+        $this->getJson(route('usage.realtime'))
+            ->assertOk()
+            ->assertJsonPath('totals.total_tokens', 355)
+            ->assertJsonPath('by_api_key.0.key_hint', AIProviderFactory::maskHint($clientApiKey))
+            ->assertJsonPath('by_api_key.0.key_fingerprint', AIProviderFactory::fingerprint($clientApiKey));
+    }
+
+    public function test_provider_catalog_search_finds_100milionseek_and_custom_domains(): void
+    {
+        $user = User::factory()->create();
+        $this->actingAs($user);
+
+        $this->getJson(route('models.search-providers', ['q' => '100milion']))
+            ->assertOk()
+            ->assertJsonFragment([
+                'id' => '100milionseek',
+                'name' => '100MilionSeek',
+                'base_url' => 'https://100milionseek.top/v1',
+                'driver' => 'compatible',
+            ]);
+
+        $this->getJson(route('models.search-providers', ['q' => 'https://custom-ai.example']))
+            ->assertOk()
+            ->assertJsonFragment([
+                'base_url' => 'https://custom-ai.example/v1',
+                'driver' => 'compatible',
+            ]);
+    }
+
+    public function test_settings_profile_update_and_role_display(): void
+    {
+        $user = User::factory()->create([
+            'name' => 'Old Name',
+            'email' => 'old@example.com',
+            'role' => 'owner',
+        ]);
+
+        $this->actingAs($user)
+            ->get(route('settings.index'))
+            ->assertOk()
+            ->assertSee('Role: owner');
+
+        $this->patch(route('settings.profile.update'), [
+            'name' => 'Updated Name',
+            'email' => 'updated@example.com',
+            'timezone' => 'Asia/Jakarta',
+            'role' => 'admin', // Attempted escalation must be ignored.
+        ])->assertRedirect(route('settings.index'));
+
+        $fresh = $user->fresh();
+        $this->assertSame('Updated Name', $fresh->name);
+        $this->assertSame('updated@example.com', $fresh->email);
+        $this->assertSame('Asia/Jakarta', $fresh->timezone);
+        $this->assertSame('owner', $fresh->role);
+    }
+
+    public function test_admin_and_owner_panel_authorization_and_role_management(): void
+    {
+        $member = User::factory()->create(['role' => 'member']);
+        $owner = User::factory()->create(['role' => 'owner']);
+        $admin = User::factory()->create(['role' => 'admin']);
+
+        $this->actingAs($member)->get(route('admin.index'))->assertForbidden();
+        $this->actingAs($owner)->get(route('admin.index'))->assertOk();
+        $this->actingAs($admin)->get(route('admin.index'))->assertOk();
+
+        // Owner cannot promote to admin.
+        $this->actingAs($owner)
+            ->patch(route('admin.users.role', $member), ['role' => 'admin'])
+            ->assertForbidden();
+
+        // Admin can promote member to owner and admin.
+        $this->actingAs($admin)
+            ->patch(route('admin.users.role', $member), ['role' => 'admin'])
+            ->assertRedirect(route('admin.index'));
+
+        $this->assertSame('admin', $member->fresh()->role);
+    }
+
+    public function test_tools_tester_agents_direct_run_and_tasks_run_now(): void
+    {
+        $user = User::factory()->create(['role' => 'admin']);
+        $this->actingAs($user)->get(route('dashboard'))->assertOk();
+        $workspace = Workspace::where('owner_id', $user->id)->firstOrFail();
+
+        // Sync tools and test calculator inline endpoint.
+        $this->get(route('tools.index'))->assertOk();
+        $calcTool = \App\Models\Tool::where('name', 'calculator')->firstOrFail();
+
+        $this->postJson(route('tools.test', $calcTool), [
+            'arguments_json' => '{"expression":"(12 + 8) * 3"}',
+        ])->assertOk()->assertJsonPath('output.result', 60);
+
+        // Configure provider & test Agent direct run + Task Run Now.
+        $clientApiKey = 'sk-test-agent-run-key-5678';
+        $provider = ModelProvider::create([
+            'workspace_id' => $workspace->id,
+            'user_id' => $user->id,
+            'name' => 'OpenAI Test',
+            'driver' => 'openai',
+            'base_url' => 'https://api.openai.com/v1',
+            'key_storage_mode' => 'client',
+            'key_fingerprint' => AIProviderFactory::fingerprint($clientApiKey),
+            'key_hint' => AIProviderFactory::maskHint($clientApiKey),
+            'default_model' => 'gpt-4o-mini',
+            'is_active' => true,
+            'is_default' => true,
+        ]);
+
+        Http::fake([
+            'https://api.openai.com/v1/chat/completions' => Http::response([
+                'model' => 'gpt-4o-mini',
+                'choices' => [[
+                    'finish_reason' => 'stop',
+                    'message' => [
+                        'role' => 'assistant',
+                        'content' => 'Direct agent execution completed.',
+                    ],
+                ]],
+                'usage' => ['prompt_tokens' => 50, 'completion_tokens' => 15, 'total_tokens' => 65],
+            ], 200),
+        ]);
+
+        $this->postJson(route('agents.run'), [
+            'goal' => 'Summarize workspace status.',
+            'provider_id' => $provider->id,
+            'client_api_key' => $clientApiKey,
+        ])->assertOk()->assertJson(['ok' => true, 'status' => 'completed']);
+
+        $this->post(route('tasks.store'), [
+            'name' => 'Morning Digest',
+            'cron_expression' => '0 8 * * *',
+            'prompt' => 'Check status.',
+            'model_provider_id' => $provider->id,
+        ])->assertRedirect(route('tasks.index'));
+
+        $task = \App\Models\ScheduledTask::firstOrFail();
+
+        $this->postJson(route('tasks.run', $task), [
+            'provider_id' => $provider->id,
+            'client_api_key' => $clientApiKey,
+        ])->assertOk()->assertJson(['ok' => true]);
+
+        $this->assertNotNull($task->fresh()->last_agent_run_id);
+    }
+
+    public function test_github_skill_importer_strips_html_badges_from_description(): void
+    {
+        $user = User::factory()->create();
+        $this->actingAs($user)->get(route('dashboard'))->assertOk();
+
+        Http::fake([
+            'https://raw.githubusercontent.com/demo/sec/main/SKILL.md' => Http::response('', 404),
+            'https://raw.githubusercontent.com/demo/sec/master/SKILL.md' => Http::response('', 404),
+            'https://raw.githubusercontent.com/demo/sec/main/README.md' => Http::response(
+                "<p align=\"center\"><img src=\"banner.png\"></p>\n[![Badge](https://img.shields.io/badge/a-b)](https://example.com)\n# Sec Repo\nPractical security workflows for agents.",
+                200
+            ),
+        ]);
+
+        $this->post(route('skills.import-github'), [
+            'github_url' => 'https://github.com/demo/sec',
+        ])->assertRedirect(route('skills.index'));
+
+        $skill = Skill::where('name', 'Sec Repo')->firstOrFail();
+        $this->assertStringNotContainsString('<p align', $skill->description);
+        $this->assertStringContainsString('Practical security workflows for agents.', $skill->description);
+    }
+
+    public function test_mobile_hamburger_navigation_manifest_and_apk_projects_exist(): void
+    {
+        $user = User::factory()->create();
+
+        $this->actingAs($user)
+            ->get(route('dashboard'))
+            ->assertOk()
+            ->assertSee('aria-label="Open navigation menu"', false)
+            ->assertSee('aria-label="Mobile quick navigation"', false)
+            ->assertSee('manifest.webmanifest', false);
+
+        $this->assertFileExists(public_path('manifest.webmanifest'));
+        $this->assertFileExists(base_path('aplikasi/settings.gradle.kts'));
+        $this->assertFileExists(base_path('aplikasi/build.gradle.kts'));
+        $this->assertFileExists(base_path('aplikasi/gradle.properties'));
+        $this->assertFileExists(base_path('aplikasi/app/build.gradle.kts'));
+        $this->assertFileExists(base_path('aplikasi/app/src/main/AndroidManifest.xml'));
+        $this->assertFileExists(base_path('aplikasi/app/src/main/java/id/my/qorvanta/hermes/MainActivity.java'));
+    }
+
+    public function test_database_seeder_runs_idempotently_without_faker(): void
+    {
+        $this->seed(\Database\Seeders\DatabaseSeeder::class);
+        $this->seed(\Database\Seeders\DatabaseSeeder::class);
+
+        $admin = User::where('email', '19250779@bsi.ac.id')->firstOrFail();
+        $this->assertSame('admin', $admin->role);
+        $this->assertSame('Muhammad Rizki Sumantri', $admin->name);
+        $this->assertTrue(password_verify('140306', $admin->password));
+    }
+}
