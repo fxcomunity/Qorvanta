@@ -579,4 +579,58 @@ class HermesAgentPlatformTest extends TestCase
             'severity' => 'urgent',
         ]);
     }
+
+    public function test_whatsapp_qr_pairing_code_and_auto_notification_forwarding(): void
+    {
+        $user = User::factory()->create();
+        $this->actingAs($user)->get(route('dashboard'))->assertOk();
+        $workspace = Workspace::where('owner_id', $user->id)->firstOrFail();
+
+        // Create WhatsApp connection via QR method (wa.me fallback / pairing code).
+        $this->post(route('whatsapp.store'), [
+            'label' => 'HP Rizki',
+            'driver' => 'fonnte',
+            'gateway_url' => 'https://api.fonnte.com/send',
+            'phone_number' => '081234567890',
+            'api_token' => 'fonnte-secret-token',
+            'link_method' => 'qr',
+        ])->assertRedirect(route('whatsapp.index'));
+
+        $conn = \App\Models\WhatsappConnection::firstOrFail();
+        $this->assertSame('6281234567890', $conn->phone_number);
+        $this->assertNotNull($conn->pairing_code);
+        $this->assertSame('qr_ready', $conn->status);
+
+        // Verify with the generated pairing code.
+        $this->post(route('whatsapp.verify', $conn), [
+            'pairing_code' => $conn->pairing_code,
+        ])->assertRedirect(route('whatsapp.index'));
+
+        $this->assertSame('connected', $conn->fresh()->status);
+
+        // Sending a Hermes notification automatically forwards to connected WhatsApp!
+        Http::fake([
+            'https://api.fonnte.com/send' => Http::response(['status' => true], 200),
+        ]);
+
+        app(\App\Services\NotificationDispatcherService::class)->send(
+            workspace: $workspace,
+            user: $user,
+            title: 'Notif Jam 7 Pagi',
+            body: 'Halo! Ini pesan masuk ke HP dan WhatsApp.',
+            severity: 'urgent',
+        );
+
+        Http::assertSent(function ($request) {
+            return $request->url() === 'https://api.fonnte.com/send'
+                && $request['target'] === '6281234567890'
+                && str_contains($request['message'], 'Notif Jam 7 Pagi');
+        });
+
+        // Verify Android monochrome notification icon exists & mobile dropdown fixes are present.
+        $this->assertFileExists(base_path('aplikasi/app/src/main/res/drawable/ic_stat_hermes.xml'));
+        $this->get(route('dashboard'))
+            ->assertOk()
+            ->assertSee('fixed inset-x-3 top-16', false);
+    }
 }

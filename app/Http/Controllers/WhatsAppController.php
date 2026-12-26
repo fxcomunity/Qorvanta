@@ -1,0 +1,189 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\WhatsappConnection;
+use App\Models\Workspace;
+use App\Services\AuditLogService;
+use App\Services\WhatsAppService;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\View\View;
+
+class WhatsAppController extends Controller
+{
+    public function __construct(
+        private readonly WhatsAppService $whatsApp,
+        private readonly AuditLogService $auditLogService,
+    ) {}
+
+    public function index(Request $request): View
+    {
+        /** @var Workspace $workspace */
+        $workspace = $request->attributes->get('workspace');
+        $ready = $this->whatsApp->isReady();
+
+        $connections = $ready
+            ? WhatsappConnection::query()
+                ->where('workspace_id', $workspace->id)
+                ->where('user_id', $request->user()->id)
+                ->latest('id')
+                ->get()
+            : collect();
+
+        return view('whatsapp.index', [
+            'ready' => $ready,
+            'connections' => $connections,
+        ]);
+    }
+
+    public function store(Request $request): RedirectResponse
+    {
+        if (! $this->whatsApp->isReady()) {
+            return back()->withErrors(['whatsapp' => 'Tabel whatsapp_connections belum dimigrasi. Jalankan migrasi di Admin Panel.']);
+        }
+
+        /** @var Workspace $workspace */
+        $workspace = $request->attributes->get('workspace');
+
+        $validated = $request->validate([
+            'label' => ['required', 'string', 'min:2', 'max:120'],
+            'driver' => ['required', 'in:waha,evolution,fonnte,wablas,cloud_api,webhook'],
+            'gateway_url' => ['nullable', 'url', 'max:500'],
+            'session_name' => ['nullable', 'string', 'max:120'],
+            'phone_number' => ['required', 'string', 'min:8', 'max:32'],
+            'api_token' => ['nullable', 'string', 'max:500'],
+            'link_method' => ['required', 'in:qr,code,direct'],
+        ]);
+
+        $phone = $this->whatsApp->normalizePhone($validated['phone_number']);
+        if (strlen($phone) < 9) {
+            return back()->withInput()->withErrors(['phone_number' => 'Nomor WhatsApp tidak valid (contoh: 081234567890 atau 6281234567890).']);
+        }
+
+        $conn = WhatsappConnection::create([
+            'workspace_id' => $workspace->id,
+            'user_id' => $request->user()->id,
+            'label' => trim($validated['label']),
+            'driver' => $validated['driver'],
+            'gateway_url' => $validated['gateway_url'] ?: null,
+            'session_name' => trim((string) ($validated['session_name'] ?? '')) ?: 'default',
+            'phone_number' => $phone,
+            'api_token_encrypted' => ! empty($validated['api_token']) ? trim($validated['api_token']) : null,
+            'status' => 'pending',
+            'notify_enabled' => true,
+        ]);
+
+        $this->auditLogService->record(
+            action: 'whatsapp.connection_created',
+            user: $request->user(),
+            workspace: $workspace,
+            auditable: $conn,
+            context: ['driver' => $conn->driver, 'phone' => $conn->phone_number],
+            request: $request,
+        );
+
+        if ($validated['link_method'] === 'qr') {
+            $qr = $this->whatsApp->requestQrCode($conn);
+
+            return redirect()->route('whatsapp.index')->with('status', $qr['message']);
+        }
+
+        if ($validated['link_method'] === 'code') {
+            $codeRes = $this->whatsApp->requestPairingCode($conn);
+
+            return redirect()->route('whatsapp.index')->with('status', $codeRes['message']);
+        }
+
+        // Direct API token connection test.
+        $sent = $this->whatsApp->sendNotification($conn, 'Hermes WhatsApp Terhubung', 'Notifikasi AI Agent & jadwal Hermes siap dikirim ke WhatsApp ini.', 'alert');
+        if ($sent['ok']) {
+            $conn->update(['status' => 'connected', 'connected_at' => now()]);
+
+            return redirect()->route('whatsapp.index')->with('status', "WhatsApp {$phone} berhasil terhubung dan pesan tes terkirim!");
+        }
+
+        return redirect()->route('whatsapp.index')->with('status', 'Koneksi disimpan. Scan QR atau gunakan Kode Pairing untuk menautkan perangkat.');
+    }
+
+    public function generateQr(Request $request, WhatsappConnection $connection): RedirectResponse
+    {
+        $this->authorizeOwner($request, $connection);
+        $res = $this->whatsApp->requestQrCode($connection);
+
+        return redirect()->route('whatsapp.index')->with('status', $res['message']);
+    }
+
+    public function generateCode(Request $request, WhatsappConnection $connection): RedirectResponse
+    {
+        $this->authorizeOwner($request, $connection);
+        $res = $this->whatsApp->requestPairingCode($connection);
+
+        return redirect()->route('whatsapp.index')->with('status', $res['message']);
+    }
+
+    public function verify(Request $request, WhatsappConnection $connection): RedirectResponse
+    {
+        $this->authorizeOwner($request, $connection);
+        $validated = $request->validate([
+            'pairing_code' => ['nullable', 'string', 'max:32'],
+        ]);
+
+        $res = $this->whatsApp->verifyAndConnect($connection, $validated['pairing_code'] ?? null);
+
+        if (! $res['ok']) {
+            return redirect()->route('whatsapp.index')->withErrors(['whatsapp' => $res['message']]);
+        }
+
+        return redirect()->route('whatsapp.index')->with('status', $res['message']);
+    }
+
+    public function sendTest(Request $request, WhatsappConnection $connection): RedirectResponse
+    {
+        $this->authorizeOwner($request, $connection);
+        $nowWib = now('Asia/Jakarta')->format('d M Y H:i:s').' WIB';
+
+        $res = $this->whatsApp->sendNotification(
+            $connection,
+            'Tes Notifikasi WhatsApp Hermes',
+            "Halo! Notifikasi WhatsApp dari Hermes Agent aktif.\nWaktu: {$nowWib}",
+            'urgent'
+        );
+
+        if (! $res['ok']) {
+            return redirect()->route('whatsapp.index')->withErrors(['whatsapp' => 'Gagal kirim WA: '.$res['message']]);
+        }
+
+        if ($connection->status !== 'connected') {
+            $connection->update(['status' => 'connected', 'connected_at' => now()]);
+        }
+
+        return redirect()->route('whatsapp.index')->with('status', $res['message']);
+    }
+
+    public function toggleNotify(Request $request, WhatsappConnection $connection): RedirectResponse
+    {
+        $this->authorizeOwner($request, $connection);
+        $connection->update(['notify_enabled' => ! $connection->notify_enabled]);
+
+        return redirect()->route('whatsapp.index')->with('status', 'Preferensi notifikasi WhatsApp diperbarui.');
+    }
+
+    public function destroy(Request $request, WhatsappConnection $connection): RedirectResponse
+    {
+        $this->authorizeOwner($request, $connection);
+        $connection->delete();
+
+        return redirect()->route('whatsapp.index')->with('status', 'Koneksi WhatsApp dihapus.');
+    }
+
+    private function authorizeOwner(Request $request, WhatsappConnection $connection): void
+    {
+        /** @var Workspace $workspace */
+        $workspace = $request->attributes->get('workspace');
+        abort_unless(
+            $connection->workspace_id === $workspace->id && $connection->user_id === $request->user()->id,
+            403
+        );
+    }
+}

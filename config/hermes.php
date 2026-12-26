@@ -47,6 +47,7 @@ return [
         ['key' => 'tools', 'label' => 'Tools', 'route' => 'tools.index', 'group' => 'Intelligence'],
         ['key' => 'models', 'label' => 'Models', 'route' => 'models.index', 'group' => 'Intelligence'],
         ['key' => 'usage', 'label' => 'Usage', 'route' => 'usage.index', 'group' => 'System'],
+        ['key' => 'whatsapp', 'label' => 'WhatsApp', 'route' => 'whatsapp.index', 'group' => 'System'],
         ['key' => 'workspaces', 'label' => 'Workspaces', 'route' => 'workspaces.index', 'group' => 'System'],
         ['key' => 'settings', 'label' => 'Settings', 'route' => 'settings.index', 'group' => 'System'],
         ['key' => 'admin', 'label' => 'Admin & Owner', 'route' => 'admin.index', 'group' => 'System', 'admin_only' => true],

@@ -59,6 +59,7 @@ class AdminController extends Controller
             'provider_client_mode' => Schema::hasColumn('model_providers', 'key_storage_mode'),
             'agent_notifications' => $this->notificationDispatcher->isReady(),
             'platform_settings' => Schema::hasTable('platform_settings'),
+            'whatsapp_connections' => Schema::hasTable('whatsapp_connections'),
         ];
 
         return view('admin.index', [

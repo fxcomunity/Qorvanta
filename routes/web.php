@@ -15,6 +15,7 @@ use App\Http\Controllers\SettingsController;
 use App\Http\Controllers\SkillController;
 use App\Http\Controllers\ToolController;
 use App\Http\Controllers\UsageController;
+use App\Http\Controllers\WhatsAppController;
 use App\Http\Controllers\WorkspaceController;
 use Illuminate\Support\Facades\Route;
 
@@ -116,6 +117,16 @@ Route::middleware(['auth', 'workspace.active'])->group(function (): void {
     Route::get('/notifications/poll', [NotificationController::class, 'poll'])->name('notifications.poll');
     Route::post('/notifications/test', [NotificationController::class, 'test'])->name('notifications.test');
     Route::post('/notifications/read-all', [NotificationController::class, 'readAll'])->name('notifications.read-all');
+
+    // WhatsApp Bridge (QR Code, Pairing Code & Auto-Notify)
+    Route::get('/whatsapp', [WhatsAppController::class, 'index'])->name('whatsapp.index');
+    Route::post('/whatsapp', [WhatsAppController::class, 'store'])->name('whatsapp.store');
+    Route::post('/whatsapp/{connection}/qr', [WhatsAppController::class, 'generateQr'])->name('whatsapp.qr');
+    Route::post('/whatsapp/{connection}/code', [WhatsAppController::class, 'generateCode'])->name('whatsapp.code');
+    Route::post('/whatsapp/{connection}/verify', [WhatsAppController::class, 'verify'])->name('whatsapp.verify');
+    Route::post('/whatsapp/{connection}/test', [WhatsAppController::class, 'sendTest'])->name('whatsapp.test');
+    Route::post('/whatsapp/{connection}/toggle', [WhatsAppController::class, 'toggleNotify'])->name('whatsapp.toggle');
+    Route::delete('/whatsapp/{connection}', [WhatsAppController::class, 'destroy'])->name('whatsapp.destroy');
 
     // Admin & Owner Panel
     Route::middleware('admin.panel')->prefix('admin')->name('admin.')->group(function (): void {

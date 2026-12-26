@@ -27,6 +27,7 @@
             'tools' => 'M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z',
             'models' => 'M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z',
             'usage' => 'M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z',
+            'whatsapp' => 'M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z',
             'workspaces' => 'M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10',
             'settings' => 'M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4',
             'admin' => 'M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z',
@@ -197,7 +198,7 @@
                         <div
                             x-show="open"
                             style="display: none;"
-                            class="absolute right-0 z-50 mt-2 w-80 max-w-[90vw] rounded-2xl border border-white/[0.1] bg-[#0f131d] p-3 shadow-2xl shadow-black/80"
+                            class="fixed inset-x-3 top-16 z-50 rounded-2xl border border-white/[0.1] bg-[#0f131d] p-3.5 shadow-2xl shadow-black/80 backdrop-blur-xl sm:absolute sm:inset-x-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-80"
                         >
                             <div class="flex items-center justify-between border-b border-white/[0.08] pb-2">
                                 <span class="text-xs font-semibold text-white">Notifikasi Agent &amp; Alert</span>
@@ -207,14 +208,29 @@
                                 </div>
                             </div>
 
-                            <div class="mt-2" x-show="!isAndroidApp && permission !== 'granted'">
-                                <button
-                                    type="button"
-                                    @click="requestBrowserPermission()"
-                                    class="w-full rounded-xl border border-indigo-400/30 bg-indigo-500/15 px-3 py-2 text-[11px] font-semibold text-indigo-200 hover:bg-indigo-500/25"
-                                >
-                                    Aktifkan Notif Pop-up Browser / HP
-                                </button>
+                            <div class="mt-2 space-y-2">
+                                <template x-if="isAndroidApp && !androidPermissionGranted">
+                                    <button
+                                        type="button"
+                                        @click="requestAndroidPermission()"
+                                        class="w-full rounded-xl border border-amber-400/35 bg-amber-500/15 px-3 py-2 text-[11px] font-semibold text-amber-200"
+                                    >
+                                        Izinkan Notif HP Android
+                                    </button>
+                                </template>
+                                <template x-if="!isAndroidApp && permission !== 'granted'">
+                                    <button
+                                        type="button"
+                                        @click="requestBrowserPermission()"
+                                        class="w-full rounded-xl border border-indigo-400/30 bg-indigo-500/15 px-3 py-2 text-[11px] font-semibold text-indigo-200 hover:bg-indigo-500/25"
+                                    >
+                                        Aktifkan Notif Pop-up Browser / HP
+                                    </button>
+                                </template>
+                                <a href="{{ route('whatsapp.index') }}" class="flex items-center justify-between rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3 py-1.5 text-[11px] font-medium text-emerald-200 hover:bg-emerald-500/15">
+                                    <span>Kirim Notif ke WhatsApp (QR / Kode)</span>
+                                    <span>&rarr;</span>
+                                </a>
                             </div>
 
                             <div class="mt-2 max-h-64 space-y-2 overflow-y-auto">
@@ -449,7 +465,7 @@
                 if (!container) {
                     container = document.createElement('div');
                     container.id = containerId;
-                    container.className = 'fixed right-4 top-20 z-[60] flex w-80 max-w-[92vw] flex-col gap-2.5';
+                    container.className = 'fixed inset-x-3 top-20 z-[60] flex flex-col gap-2.5 sm:inset-x-auto sm:right-4 sm:w-80';
                     document.body.appendChild(container);
                 }
 
@@ -480,6 +496,7 @@
                 recent: [],
                 permission: ('Notification' in window) ? Notification.permission : 'unsupported',
                 isAndroidApp: Boolean(window.HermesAndroidBridge),
+                androidPermissionGranted: window.HermesAndroidBridge?.hasPermission ? window.HermesAndroidBridge.hasPermission() : true,
 
                 async init() {
                     await window.HermesNotifier.initServiceWorker();
@@ -489,7 +506,16 @@
 
                 toggleMenu() {
                     this.open = !this.open;
+                    if (window.HermesAndroidBridge?.hasPermission) {
+                        this.androidPermissionGranted = window.HermesAndroidBridge.hasPermission();
+                    }
                     if (this.open) this.poll();
+                },
+
+                requestAndroidPermission() {
+                    if (window.HermesAndroidBridge?.requestPermission) {
+                        window.HermesAndroidBridge.requestPermission();
+                    }
                 },
 
                 async requestBrowserPermission() {

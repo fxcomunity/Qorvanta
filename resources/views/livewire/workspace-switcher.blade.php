@@ -21,7 +21,7 @@
         x-show="open"
         x-transition.opacity.duration.150ms
         style="display: none;"
-        class="absolute right-0 z-50 mt-2 w-72 rounded-2xl border border-white/[0.1] bg-[#0f131d] p-2 shadow-2xl shadow-black/80 backdrop-blur-xl"
+        class="fixed inset-x-3 top-16 z-50 rounded-2xl border border-white/[0.1] bg-[#0f131d] p-2 shadow-2xl shadow-black/80 backdrop-blur-xl sm:absolute sm:inset-x-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-72"
     >
         <div class="flex items-center justify-between px-2.5 py-1.5">
             <span class="text-[10px] font-semibold uppercase tracking-widest text-zinc-500">Workspaces</span>
