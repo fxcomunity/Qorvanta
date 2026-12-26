@@ -73,12 +73,15 @@ class NotificationDispatcherService
 
         $count = 0;
         $users = User::query()->where('is_active', true)->get();
+        $workspaceService = app(WorkspaceService::class);
 
         foreach ($users as $user) {
-            $workspace = $user->workspaces()->first() ?? $user->ownedWorkspaces()->first();
-            if ($workspace === null) {
-                continue;
-            }
+            $workspace = $user->ownedWorkspaces()->first()
+                ?? $user->workspaces()->first()
+                ?? $workspaceService->createWorkspace($user, [
+                    'name' => "{$user->name}'s Workspace",
+                    'description' => 'Personal AI Agent workspace.',
+                ], isPersonal: true);
 
             $this->send(
                 workspace: $workspace,

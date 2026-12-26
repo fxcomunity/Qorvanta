@@ -6,9 +6,8 @@
     <meta name="theme-color" content="#07080d">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="csrf-token" content="{{ csrf_token() }}">
-    <link rel="manifest" href="{{ asset('manifest.webmanifest') }}">
-    <link rel="icon" type="image/svg+xml" href="{{ asset('icons/hermes-icon.svg') }}">
-    <title>{{ $title ?? 'Hermes — Personal AI Agent Platform' }}</title>
+    <title>{{ $title ?? 'Qorvanta Hermes — Personal AI Agent Platform' }}</title>
+    <x-seo-meta :title="$title ?? 'Qorvanta Hermes — Personal AI Agent Platform'" />
     @vite(['resources/css/app.css', 'resources/js/app.js'])
 </head>
 <body class="min-h-screen bg-[#07080d] text-zinc-100">
@@ -21,14 +20,12 @@
             <div class="grid w-full items-center gap-10 lg:grid-cols-12 lg:gap-12">
                 <!-- Left Brand & Platform Overview (Desktop) -->
                 <div class="hidden space-y-8 lg:col-span-5 lg:block">
-                    <a href="{{ route('home') }}" class="inline-flex items-center gap-3.5 group">
-                        <span class="flex h-11 w-11 items-center justify-center rounded-xl border border-indigo-400/30 bg-gradient-to-br from-indigo-500/25 to-cyan-500/15 text-lg font-bold text-indigo-200 shadow-lg shadow-indigo-950/50 transition group-hover:border-indigo-400/50">
-                            H
-                        </span>
-                        <div>
-                            <span class="block text-lg font-semibold tracking-tight text-white">Hermes</span>
-                            <span class="block text-xs text-zinc-400">Personal AI Agent Platform</span>
-                        </div>
+                    <a href="{{ route('home') }}" class="inline-block group">
+                        <img
+                            src="{{ asset('images/qorvanta-hermes-logo.png') }}"
+                            alt="Qorvanta Hermes"
+                            class="h-14 w-auto rounded-xl border border-white/[0.1] object-contain shadow-lg shadow-indigo-950/40 transition group-hover:border-indigo-400/40"
+                        >
                     </a>
 
                     <div class="space-y-4">
@@ -74,11 +71,12 @@
                 <div class="mx-auto w-full max-w-md lg:col-span-7 lg:max-w-lg">
                     <div class="mb-7 text-center lg:hidden">
                         <a href="{{ route('home') }}" class="inline-flex flex-col items-center">
-                            <span class="mb-3 flex h-11 w-11 items-center justify-center rounded-xl border border-indigo-400/30 bg-gradient-to-br from-indigo-500/25 to-cyan-500/15 text-lg font-bold text-indigo-200">
-                                H
-                            </span>
-                            <span class="text-xl font-semibold tracking-tight text-white">Hermes</span>
-                            <span class="mt-0.5 text-xs text-zinc-400">Your Personal AI Agent Platform</span>
+                            <img
+                                src="{{ asset('images/qorvanta-hermes-logo.png') }}"
+                                alt="Qorvanta Hermes"
+                                class="mb-2 h-12 w-auto rounded-xl border border-white/[0.1] object-contain"
+                            >
+                            <span class="text-xs text-zinc-400">Your Personal AI Agent Platform</span>
                         </a>
                     </div>
 

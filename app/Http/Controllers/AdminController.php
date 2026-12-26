@@ -60,6 +60,10 @@ class AdminController extends Controller
             'agent_notifications' => $this->notificationDispatcher->isReady(),
             'platform_settings' => Schema::hasTable('platform_settings'),
             'whatsapp_connections' => Schema::hasTable('whatsapp_connections'),
+            'whatsapp_gateway_mode' => Schema::hasColumn('whatsapp_connections', 'gateway_mode'),
+            'users_workspace_limit' => Schema::hasColumn('users', 'workspace_limit'),
+            'email_accounts' => Schema::hasTable('email_accounts'),
+            'drive_backups' => Schema::hasTable('drive_backups'),
         ];
 
         return view('admin.index', [
@@ -222,6 +226,87 @@ class AdminController extends Controller
         return redirect()
             ->route('admin.index')
             ->with('status', $user->name.' is now '.($user->is_active ? 'active' : 'deactivated').'.');
+    }
+
+    public function updateSystemWhatsAppGateway(Request $request): RedirectResponse
+    {
+        $validated = $request->validate([
+            'gateway_url' => ['nullable', 'url', 'max:350'],
+            'bearer_token' => ['nullable', 'string', 'max:300'],
+            'enabled' => ['nullable', 'boolean'],
+        ]);
+
+        $this->platformControl->updateSystemWhatsAppGateway(
+            gatewayUrl: trim((string) ($validated['gateway_url'] ?? '')),
+            bearerToken: trim((string) ($validated['bearer_token'] ?? '')),
+            enabled: $request->boolean('enabled'),
+            actor: $request->user(),
+        );
+
+        $this->auditLogService->record(
+            action: 'admin.system_whatsapp_gateway_updated',
+            user: $request->user(),
+            context: ['enabled' => $request->boolean('enabled')],
+            request: $request,
+        );
+
+        return redirect()
+            ->route('admin.index')
+            ->with('status', 'System WhatsApp Gateway settings saved.');
+    }
+
+    public function updateBillingContact(Request $request): RedirectResponse
+    {
+        $validated = $request->validate([
+            'whatsapp' => ['required', 'string', 'max:40'],
+            'email' => ['required', 'email', 'max:180'],
+            'price_label' => ['required', 'string', 'max:120'],
+            'note' => ['required', 'string', 'max:500'],
+        ]);
+
+        $this->platformControl->updateBillingContact(
+            whatsapp: $validated['whatsapp'],
+            email: $validated['email'],
+            priceLabel: $validated['price_label'],
+            note: $validated['note'],
+            actor: $request->user(),
+        );
+
+        return redirect()
+            ->route('admin.index')
+            ->with('status', 'Workspace billing & contact admin info updated.');
+    }
+
+    public function updateWorkspaceLimit(Request $request, User $user): RedirectResponse
+    {
+        if (! Schema::hasColumn('users', 'workspace_limit')) {
+            return back()->withErrors(['workspace_limit' => 'Kolom workspace_limit belum dimigrasi. Klik Run Pending Migrations terlebih dahulu.']);
+        }
+
+        $validated = $request->validate([
+            'workspace_limit' => ['required', 'integer', 'min:1', 'max:100'],
+        ]);
+
+        $oldLimit = (int) ($user->workspace_limit ?? 2);
+        $newLimit = (int) $validated['workspace_limit'];
+
+        $user->update(['workspace_limit' => $newLimit]);
+
+        $this->auditLogService->record(
+            action: 'admin.user_workspace_limit_updated',
+            user: $request->user(),
+            auditable: $user,
+            context: [
+                'target_user_id' => $user->id,
+                'old_limit' => $oldLimit,
+                'new_limit' => $newLimit,
+            ],
+            request: $request,
+        );
+
+        return redirect()
+            ->route('admin.index')
+            ->with('status', "Kuota Workspace {$user->name} dinaikkan/diubah dari {$oldLimit} menjadi {$newLimit}.");
     }
 
     public function runMigrations(Request $request): RedirectResponse

@@ -95,6 +95,37 @@ class UsageTrackerService
             ->limit(25)
             ->get();
 
+        // 14-day daily token series (aggregated in PHP for PostgreSQL + SQLite portability)
+        $startDate = now()->subDays(13)->startOfDay();
+        $dailyBuckets = [];
+        for ($i = 0; $i < 14; $i++) {
+            $d = $startDate->copy()->addDays($i)->format('Y-m-d');
+            $dailyBuckets[$d] = [
+                'date' => $d,
+                'label' => $startDate->copy()->addDays($i)->format('d M'),
+                'prompt_tokens' => 0,
+                'completion_tokens' => 0,
+                'total_tokens' => 0,
+                'requests_count' => 0,
+                'estimated_cost_usd' => 0.0,
+            ];
+        }
+
+        $windowEntries = (clone $base)
+            ->where('created_at', '>=', $startDate)
+            ->get(['prompt_tokens', 'completion_tokens', 'total_tokens', 'estimated_cost_usd', 'created_at']);
+
+        foreach ($windowEntries as $entry) {
+            $key = $entry->created_at?->format('Y-m-d');
+            if ($key && isset($dailyBuckets[$key])) {
+                $dailyBuckets[$key]['prompt_tokens'] += (int) $entry->prompt_tokens;
+                $dailyBuckets[$key]['completion_tokens'] += (int) $entry->completion_tokens;
+                $dailyBuckets[$key]['total_tokens'] += (int) $entry->total_tokens;
+                $dailyBuckets[$key]['requests_count'] += 1;
+                $dailyBuckets[$key]['estimated_cost_usd'] += (float) $entry->estimated_cost_usd;
+            }
+        }
+
         return [
             'totals' => [
                 'requests_count' => (int) ($totals->requests_count ?? 0),
@@ -103,6 +134,7 @@ class UsageTrackerService
                 'total_tokens' => (int) ($totals->total_tokens ?? 0),
                 'estimated_cost_usd' => (float) ($totals->estimated_cost_usd ?? 0),
             ],
+            'daily_series' => array_values($dailyBuckets),
             'by_api_key' => $byApiKey,
             'by_model' => $byModel,
             'recent' => $recent,

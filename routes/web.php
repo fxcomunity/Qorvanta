@@ -5,8 +5,10 @@ use App\Http\Controllers\AgentController;
 use App\Http\Controllers\Auth\AuthenticatedSessionController;
 use App\Http\Controllers\Auth\JwtAuthController;
 use App\Http\Controllers\Auth\RegisteredUserController;
+use App\Http\Controllers\BackupController;
 use App\Http\Controllers\ChatController;
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\EmailController;
 use App\Http\Controllers\MemoryController;
 use App\Http\Controllers\ModelProviderController;
 use App\Http\Controllers\NotificationController;
@@ -24,6 +26,29 @@ Route::get('/', function () {
         ? redirect()->route('dashboard')
         : redirect()->route('login');
 })->name('home');
+
+Route::get('/sitemap.xml', function () {
+    $appUrl = rtrim(config('app.url', 'https://qorvanta.my.id'), '/');
+    $urls = [
+        ['loc' => $appUrl.'/', 'priority' => '1.0', 'changefreq' => 'daily'],
+        ['loc' => $appUrl.'/login', 'priority' => '0.9', 'changefreq' => 'weekly'],
+        ['loc' => $appUrl.'/register', 'priority' => '0.8', 'changefreq' => 'weekly'],
+    ];
+
+    $xml = '<?xml version="1.0" encoding="UTF-8"?>'."\n";
+    $xml .= '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'."\n";
+    foreach ($urls as $item) {
+        $xml .= "  <url>\n";
+        $xml .= '    <loc>'.e($item['loc'])."</loc>\n";
+        $xml .= '    <lastmod>'.now()->toAtomString()."</lastmod>\n";
+        $xml .= '    <changefreq>'.$item['changefreq']."</changefreq>\n";
+        $xml .= '    <priority>'.$item['priority']."</priority>\n";
+        $xml .= "  </url>\n";
+    }
+    $xml .= '</urlset>';
+
+    return response($xml, 200, ['Content-Type' => 'application/xml; charset=UTF-8']);
+})->name('sitemap');
 
 Route::middleware('guest')->group(function (): void {
     Route::get('/login', [AuthenticatedSessionController::class, 'create'])->name('login');
@@ -118,6 +143,18 @@ Route::middleware(['auth', 'workspace.active'])->group(function (): void {
     Route::post('/notifications/test', [NotificationController::class, 'test'])->name('notifications.test');
     Route::post('/notifications/read-all', [NotificationController::class, 'readAll'])->name('notifications.read-all');
 
+    // Email Automation & AI Reply
+    Route::get('/emails', [EmailController::class, 'index'])->name('emails.index');
+    Route::post('/emails/accounts', [EmailController::class, 'storeAccount'])->name('emails.accounts.store');
+    Route::delete('/emails/accounts/{emailAccount}', [EmailController::class, 'destroyAccount'])->name('emails.accounts.destroy');
+    Route::post('/emails/send', [EmailController::class, 'send'])->name('emails.send');
+
+    // Workspace Backup to Google Drive / Webhook
+    Route::get('/backups', [BackupController::class, 'index'])->name('backups.index');
+    Route::post('/backups', [BackupController::class, 'store'])->name('backups.store');
+    Route::get('/backups/{backup}/download', [BackupController::class, 'download'])->name('backups.download');
+    Route::delete('/backups/{backup}', [BackupController::class, 'destroy'])->name('backups.destroy');
+
     // WhatsApp Bridge (QR Code, Pairing Code & Auto-Notify)
     Route::get('/whatsapp', [WhatsAppController::class, 'index'])->name('whatsapp.index');
     Route::post('/whatsapp', [WhatsAppController::class, 'store'])->name('whatsapp.store');
@@ -133,7 +170,10 @@ Route::middleware(['auth', 'workspace.active'])->group(function (): void {
         Route::get('/', [AdminController::class, 'index'])->name('index');
         Route::post('/maintenance', [AdminController::class, 'updateMaintenance'])->name('maintenance.update');
         Route::post('/announcement', [AdminController::class, 'updateAnnouncement'])->name('announcement.update');
+        Route::post('/whatsapp-gateway', [AdminController::class, 'updateSystemWhatsAppGateway'])->name('whatsapp-gateway.update');
+        Route::post('/billing-contact', [AdminController::class, 'updateBillingContact'])->name('billing-contact.update');
         Route::patch('/users/{user}/role', [AdminController::class, 'updateUserRole'])->name('users.role');
+        Route::patch('/users/{user}/workspace-limit', [AdminController::class, 'updateWorkspaceLimit'])->name('users.workspace-limit');
         Route::post('/users/{user}/toggle', [AdminController::class, 'toggleUserActive'])->name('users.toggle');
         Route::post('/migrations/run', [AdminController::class, 'runMigrations'])->name('migrations.run');
     });

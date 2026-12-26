@@ -1,2 +1,13 @@
 User-agent: *
-Disallow:
+Allow: /
+Allow: /login
+Allow: /register
+Disallow: /admin
+Disallow: /settings
+Disallow: /chat
+Disallow: /agents
+Disallow: /models
+Disallow: /whatsapp
+Disallow: /notifications
+
+Sitemap: https://qorvanta.my.id/sitemap.xml

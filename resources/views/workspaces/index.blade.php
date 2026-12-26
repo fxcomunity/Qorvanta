@@ -1,53 +1,97 @@
 <x-app-layout title="Workspaces" header="Workspace Management">
+    @php
+        $waDigits = preg_replace('/\D+/', '', (string) ($billing['whatsapp'] ?? '6281234567890'));
+        $waMessage = rawurlencode('Halo Admin Qorvanta Hermes, saya ingin menambah kuota Workspace berbayar untuk akun ' . auth()->user()->email);
+    @endphp
+
     <div class="grid gap-6 lg:grid-cols-3">
-        <!-- Create Workspace -->
-        <section class="h-fit rounded-2xl border border-white/[0.08] bg-[#0d1017]/90 p-6 lg:col-span-1">
-            <div class="flex items-center gap-2.5">
-                <span class="flex h-8 w-8 items-center justify-center rounded-lg border border-indigo-400/25 bg-indigo-500/15 text-indigo-300">
-                    <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" />
-                    </svg>
-                </span>
-                <div>
-                    <h2 class="text-sm font-semibold text-white">Create Workspace</h2>
-                    <p class="text-[11px] text-zinc-400">Isolate projects, keys &amp; memories.</p>
+        <!-- Create Workspace & Quota Card -->
+        <section class="h-fit space-y-5 lg:col-span-1">
+            <div class="rounded-2xl border border-white/[0.08] bg-[#0d1017]/90 p-6">
+                <div class="flex items-center justify-between gap-2">
+                    <span class="text-xs font-semibold text-white">Kuota Workspace Saya</span>
+                    <span class="rounded-full bg-indigo-500/15 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-indigo-300">
+                        {{ $ownedCount }} / {{ $workspaceLimit }} Slot
+                    </span>
+                </div>
+                <div class="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-white/[0.07]">
+                    @php
+                        $pct = min(100, (int) round(($ownedCount / max(1, $workspaceLimit)) * 100));
+                    @endphp
+                    <div class="h-full rounded-full {{ $ownedCount >= $workspaceLimit ? 'bg-amber-400' : 'bg-indigo-500' }}" style="width: {{ $pct }}%"></div>
+                </div>
+                <p class="mt-2 text-[11px] leading-relaxed text-zinc-400">
+                    Batas default gratis adalah <strong>2 Workspace</strong>. Untuk menambah slot lebih dari kuota, hubungi Admin (berbayar: <strong class="text-cyan-300">{{ $billing['price_label'] }}</strong>).
+                </p>
+
+                <div class="mt-3 rounded-xl border border-cyan-500/25 bg-cyan-500/[0.06] p-3 text-[11px] text-zinc-200 space-y-2">
+                    <p class="font-semibold text-cyan-200">Butuh Tambah Kuota Workspace?</p>
+                    <p class="text-zinc-400">{{ $billing['note'] }}</p>
+                    <div class="flex flex-wrap gap-2 pt-1">
+                        <a href="https://wa.me/{{ $waDigits }}?text={{ $waMessage }}" target="_blank" rel="noopener" class="rounded-lg bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-500">
+                            Chat Admin (WhatsApp)
+                        </a>
+                        <a href="mailto:{{ $billing['email'] }}?subject={{ rawurlencode('Upgrade Kuota Workspace Hermes') }}" class="rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 font-medium text-zinc-200 hover:bg-white/10">
+                            Email Admin
+                        </a>
+                    </div>
                 </div>
             </div>
 
-            <form method="POST" action="{{ route('workspaces.store') }}" class="mt-5 space-y-4">
-                @csrf
-
-                <div>
-                    <label for="name" class="mb-1.5 block text-xs font-medium text-zinc-300">Workspace name</label>
-                    <input
-                        id="name"
-                        name="name"
-                        type="text"
-                        value="{{ old('name') }}"
-                        required
-                        class="w-full rounded-xl border border-white/[0.09] bg-[#07080d] px-3.5 py-2.5 text-sm text-zinc-100 placeholder-zinc-500 outline-none transition focus:border-indigo-400/70 focus:ring-2 focus:ring-indigo-500/25"
-                        placeholder="Production Agents"
-                    >
+            <div class="rounded-2xl border border-white/[0.08] bg-[#0d1017]/90 p-6">
+                <div class="flex items-center gap-2.5">
+                    <span class="flex h-8 w-8 items-center justify-center rounded-lg border border-indigo-400/25 bg-indigo-500/15 text-indigo-300">
+                        <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" />
+                        </svg>
+                    </span>
+                    <div>
+                        <h2 class="text-sm font-semibold text-white">Create Workspace</h2>
+                        <p class="text-[11px] text-zinc-400">Isolate projects, keys &amp; memories.</p>
+                    </div>
                 </div>
 
-                <div>
-                    <label for="description" class="mb-1.5 block text-xs font-medium text-zinc-300">Description</label>
-                    <textarea
-                        id="description"
-                        name="description"
-                        rows="3"
-                        class="w-full rounded-xl border border-white/[0.09] bg-[#07080d] px-3.5 py-2.5 text-sm text-zinc-100 placeholder-zinc-500 outline-none transition focus:border-indigo-400/70 focus:ring-2 focus:ring-indigo-500/25"
-                        placeholder="Purpose and scope of this workspace..."
-                    >{{ old('description') }}</textarea>
-                </div>
+                @if (! $canCreateWorkspace)
+                    <div class="mt-4 rounded-xl border border-amber-500/35 bg-amber-500/10 p-3.5 text-xs text-amber-200">
+                        Kuota workspace Anda sudah penuh (<strong>{{ $ownedCount }}/{{ $workspaceLimit }}</strong>). Silakan hubungi Admin melalui WhatsApp/Email di atas agar Admin menambahkan kuota Anda.
+                    </div>
+                @else
+                    <form method="POST" action="{{ route('workspaces.store') }}" class="mt-5 space-y-4">
+                        @csrf
 
-                <button
-                    type="submit"
-                    class="w-full rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-500 px-4 py-2.5 text-xs font-semibold text-white shadow-lg shadow-indigo-950/40 transition hover:from-indigo-500 hover:to-indigo-400"
-                >
-                    Create &amp; Activate Workspace
-                </button>
-            </form>
+                        <div>
+                            <label for="name" class="mb-1.5 block text-xs font-medium text-zinc-300">Workspace name</label>
+                            <input
+                                id="name"
+                                name="name"
+                                type="text"
+                                value="{{ old('name') }}"
+                                required
+                                class="w-full rounded-xl border border-white/[0.09] bg-[#07080d] px-3.5 py-2.5 text-sm text-zinc-100 placeholder-zinc-500 outline-none transition focus:border-indigo-400/70 focus:ring-2 focus:ring-indigo-500/25"
+                                placeholder="Production Agents"
+                            >
+                        </div>
+
+                        <div>
+                            <label for="description" class="mb-1.5 block text-xs font-medium text-zinc-300">Description</label>
+                            <textarea
+                                id="description"
+                                name="description"
+                                rows="3"
+                                class="w-full rounded-xl border border-white/[0.09] bg-[#07080d] px-3.5 py-2.5 text-sm text-zinc-100 placeholder-zinc-500 outline-none transition focus:border-indigo-400/70 focus:ring-2 focus:ring-indigo-500/25"
+                                placeholder="Purpose and scope of this workspace..."
+                            >{{ old('description') }}</textarea>
+                        </div>
+
+                        <button
+                            type="submit"
+                            class="w-full rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-500 px-4 py-2.5 text-xs font-semibold text-white shadow-lg shadow-indigo-950/40 transition hover:from-indigo-500 hover:to-indigo-400"
+                        >
+                            Create &amp; Activate Workspace
+                        </button>
+                    </form>
+                @endif
+            </div>
         </section>
 
         <!-- Workspace List -->

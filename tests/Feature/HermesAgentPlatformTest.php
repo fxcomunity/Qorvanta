@@ -193,8 +193,8 @@ class HermesAgentPlatformTest extends TestCase
                 'usage' => ['prompt_tokens' => 180, 'completion_tokens' => 30, 'total_tokens' => 210],
             ], 200);
 
-        $response = $this->postJson(route('chat.send', $conversation), [
-            'message' => 'Hitung 144 / 12 + 8 pakai calculator.',
+        $response = $this->postJson(route('agents.run'), [
+            'goal' => 'Hitung 144 / 12 + 8 pakai calculator.',
             'provider_id' => $provider->id,
             'model' => 'gpt-4o-mini',
             'client_api_key' => $clientApiKey,
@@ -203,19 +203,18 @@ class HermesAgentPlatformTest extends TestCase
         $response->assertOk()
             ->assertJson([
                 'ok' => true,
-                'assistant_message' => [
-                    'content' => 'Hasil perhitungan (144 / 12 + 8) adalah 20.',
-                    'total_tokens' => 355,
-                ],
-                'agent_run' => [
-                    'status' => 'completed',
-                    'iterations' => 2,
-                ],
-                'usage_totals' => [
-                    'total_tokens' => 355,
-                    'requests_count' => 2,
-                ],
+                'status' => 'completed',
+                'final_output' => 'Hasil perhitungan (144 / 12 + 8) adalah 20.',
             ]);
+
+        $this->assertDatabaseHas('usage_ledgers', [
+            'workspace_id' => $workspace->id,
+            'total_tokens' => 145,
+        ]);
+        $this->assertDatabaseHas('usage_ledgers', [
+            'workspace_id' => $workspace->id,
+            'total_tokens' => 210,
+        ]);
 
         $this->assertDatabaseHas('tool_executions', [
             'workspace_id' => $workspace->id,
@@ -632,5 +631,238 @@ class HermesAgentPlatformTest extends TestCase
         $this->get(route('dashboard'))
             ->assertOk()
             ->assertSee('fixed inset-x-3 top-16', false);
+    }
+
+    public function test_chatgpt_style_chat_is_separated_from_autonomous_agent_loop(): void
+    {
+        $user = User::factory()->create();
+        $this->actingAs($user)->get(route('dashboard'))->assertOk();
+        $workspace = Workspace::where('owner_id', $user->id)->firstOrFail();
+
+        $provider = ModelProvider::create([
+            'workspace_id' => $workspace->id,
+            'user_id' => $user->id,
+            'name' => 'OpenRouter Chat',
+            'driver' => 'openrouter',
+            'base_url' => 'https://openrouter.ai/api/v1',
+            'key_storage_mode' => 'client',
+            'default_model' => 'openai/gpt-4o-mini',
+            'is_active' => true,
+            'is_default' => true,
+        ]);
+
+        $conversation = Conversation::create([
+            'workspace_id' => $workspace->id,
+            'user_id' => $user->id,
+            'model_provider_id' => $provider->id,
+            'title' => 'New Chat',
+            'model' => 'openai/gpt-4o-mini',
+        ]);
+
+        Http::fake([
+            'https://openrouter.ai/api/v1/chat/completions' => Http::response([
+                'model' => 'openai/gpt-4o-mini',
+                'choices' => [[
+                    'finish_reason' => 'stop',
+                    'message' => [
+                        'role' => 'assistant',
+                        'content' => 'Halo! Saya siap mengobrol seperti ChatGPT tanpa menjalankan AgentLoop.',
+                    ],
+                ]],
+                'usage' => ['prompt_tokens' => 40, 'completion_tokens' => 20, 'total_tokens' => 60],
+            ], 200),
+        ]);
+
+        $this->postJson(route('chat.send', $conversation), [
+            'message' => 'Halo, jelaskan konsep singkat Laravel.',
+            'provider_id' => $provider->id,
+            'model' => 'openai/gpt-4o-mini',
+            'client_api_key' => 'sk-or-v1-test-chat-only',
+        ])->assertOk()->assertJson([
+            'ok' => true,
+            'mode' => 'chat',
+            'assistant_message' => [
+                'content' => 'Halo! Saya siap mengobrol seperti ChatGPT tanpa menjalankan AgentLoop.',
+                'total_tokens' => 60,
+            ],
+        ]);
+
+        $this->assertSame(0, \App\Models\AgentRun::count());
+    }
+
+    public function test_workspace_quota_limit_2_and_admin_quota_increase(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin']);
+        $member = User::factory()->create(['role' => 'member', 'workspace_limit' => 2]);
+
+        // First login creates 1st personal workspace automatically.
+        $this->actingAs($member)->get(route('dashboard'))->assertOk();
+        $this->assertSame(1, $member->ownedWorkspaces()->count());
+
+        // Member creates 2nd workspace (allowed).
+        $this->actingAs($member)
+            ->post(route('workspaces.store'), ['name' => 'Workspace Kedua'])
+            ->assertRedirect(route('workspaces.index'));
+        $this->assertSame(2, $member->ownedWorkspaces()->count());
+
+        // 3rd workspace must be blocked at limit 2 with contact admin prompt.
+        $this->actingAs($member)
+            ->post(route('workspaces.store'), ['name' => 'Workspace Ketiga'])
+            ->assertSessionHasErrors('workspace');
+        $this->assertSame(2, $member->ownedWorkspaces()->count());
+
+        // Admin raises member workspace_limit to 4.
+        $this->actingAs($admin)
+            ->patch(route('admin.users.workspace-limit', $member), ['workspace_limit' => 4])
+            ->assertRedirect(route('admin.index'));
+        $this->assertSame(4, $member->fresh()->workspace_limit);
+
+        // Member can now create 3rd workspace.
+        $this->actingAs($member->fresh())
+            ->post(route('workspaces.store'), ['name' => 'Workspace Ketiga'])
+            ->assertRedirect(route('workspaces.index'));
+        $this->assertSame(3, $member->ownedWorkspaces()->count());
+    }
+
+    public function test_multi_device_notification_polling_delivers_to_both_phone_and_laptop(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin']);
+        $member = User::factory()->create(['role' => 'member']);
+
+        $this->actingAs($admin)->get(route('dashboard'))->assertOk();
+        $this->actingAs($member)->get(route('dashboard'))->assertOk();
+
+        // Admin broadcasts announcement.
+        $this->actingAs($admin)
+            ->post(route('admin.announcement.update'), [
+                'enabled' => '1',
+                'title' => 'Info Badai Nasional',
+                'message' => 'Siaga cuaca ekstrem di seluruh Indonesia.',
+                'level' => 'urgent',
+                'broadcast_push' => '1',
+            ])
+            ->assertRedirect(route('admin.index'));
+
+        // Laptop polls with since_id=0 and receives the alert + announcement.
+        $laptopPoll = $this->actingAs($member)
+            ->getJson(route('notifications.poll', ['since_id' => 0]))
+            ->assertOk()
+            ->assertJsonFragment(['title' => 'Info Badai Nasional'])
+            ->assertJsonPath('announcement.enabled', true);
+
+        $latestId = $laptopPoll->json('latest_id');
+        $this->assertGreaterThan(0, $latestId);
+
+        // Phone (different device with since_id=0) ALSO receives the same alert even after laptop polled!
+        $this->actingAs($member)
+            ->getJson(route('notifications.poll', ['since_id' => 0]))
+            ->assertOk()
+            ->assertJsonFragment(['title' => 'Info Badai Nasional'])
+            ->assertJsonPath('announcement.enabled', true);
+
+        // Laptop polling again with since_id=$latestId does NOT receive duplicate alert.
+        $this->actingAs($member)
+            ->getJson(route('notifications.poll', ['since_id' => $latestId]))
+            ->assertOk()
+            ->assertJsonCount(0, 'pending');
+    }
+
+    public function test_whatsapp_system_vs_custom_gateway_selection_and_admin_config(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin']);
+        $member = User::factory()->create(['role' => 'member']);
+
+        $this->actingAs($admin)->get(route('dashboard'))->assertOk();
+        $this->actingAs($member)->get(route('dashboard'))->assertOk();
+
+        // Admin configures System WhatsApp Gateway.
+        $this->actingAs($admin)
+            ->post(route('admin.whatsapp-gateway.update'), [
+                'gateway_url' => 'https://sys-wa.qorvanta.my.id/send',
+                'bearer_token' => 'sys-secret-123',
+                'enabled' => '1',
+            ])
+            ->assertRedirect(route('admin.index'));
+
+        // Member selects 'system' gateway mode without specifying custom gateway_url.
+        $this->actingAs($member)
+            ->post(route('whatsapp.store'), [
+                'label' => 'WA Sistem HP',
+                'gateway_mode' => 'system',
+                'driver' => 'fonnte',
+                'phone_number' => '081987654321',
+                'link_method' => 'code',
+            ])
+            ->assertRedirect(route('whatsapp.index'));
+
+        $conn = \App\Models\WhatsappConnection::where('label', 'WA Sistem HP')->firstOrFail();
+        $this->assertSame('system', $conn->gateway_mode);
+        $this->assertSame('6281987654321', $conn->phone_number);
+    }
+
+    public function test_email_account_send_tool_and_drive_backup_zip_creation(): void
+    {
+        $user = User::factory()->create();
+        $this->actingAs($user)->get(route('dashboard'))->assertOk();
+        $workspace = Workspace::where('owner_id', $user->id)->firstOrFail();
+
+        // Store SMTP account.
+        $this->post(route('emails.accounts.store'), [
+            'label' => 'Gmail Kerja',
+            'from_name' => 'Rizki',
+            'from_email' => 'rizki@example.com',
+            'smtp_host' => 'smtp.example.com',
+            'smtp_port' => 587,
+            'smtp_encryption' => 'tls',
+            'password' => 'secret-app-password',
+        ])->assertRedirect();
+
+        $account = \App\Models\EmailAccount::firstOrFail();
+        $this->assertNotSame('secret-app-password', $account->getRawOriginal('password_encrypted'));
+        $this->assertSame('secret-app-password', $account->password_encrypted);
+
+        // Local ZIP Backup & Drive Backup tool execution.
+        $backupTool = new \App\AI\Tools\BuiltIn\BackupToDriveTool();
+        $backupRes = $backupTool->execute(['destination' => 'local'], [
+            'workspace_id' => $workspace->id,
+            'user_id' => $user->id,
+        ]);
+
+        $this->assertSame('uploaded', $backupRes['status']);
+        $this->assertGreaterThan(0, $backupRes['size_bytes']);
+        $backupRecord = \App\Models\DriveBackup::findOrFail($backupRes['backup_id']);
+        $this->assertTrue(\Illuminate\Support\Facades\Storage::disk('local')->exists($backupRecord->local_path));
+
+        // Download endpoint works cleanly.
+        $this->get(route('backups.download', $backupRecord))->assertOk();
+
+        // Usage chart endpoint includes 14-day daily_series.
+        $this->getJson(route('usage.realtime'))
+            ->assertOk()
+            ->assertJsonCount(14, 'daily_series');
+    }
+
+    public function test_branding_assets_seo_meta_robots_and_sitemap(): void
+    {
+        $this->assertFileExists(public_path('images/qh-favicon.png'));
+        $this->assertFileExists(public_path('images/qorvanta-hermes-logo.png'));
+        $this->assertFileExists(public_path('robots.txt'));
+
+        $robots = file_get_contents(public_path('robots.txt'));
+        $this->assertStringContainsString('Sitemap: https://qorvanta.my.id/sitemap.xml', (string) $robots);
+
+        $this->get(route('login'))
+            ->assertOk()
+            ->assertSee('images/qh-favicon.png', false)
+            ->assertSee('images/qorvanta-hermes-logo.png', false)
+            ->assertSee('application/ld+json', false)
+            ->assertSee('og:image', false);
+
+        $appUrl = rtrim(config('app.url'), '/');
+        $this->get('/sitemap.xml')
+            ->assertOk()
+            ->assertHeader('Content-Type', 'application/xml; charset=UTF-8')
+            ->assertSee('<urlset', false)
+            ->assertSee($appUrl.'/login', false);
     }
 }

@@ -8,13 +8,44 @@ use Illuminate\Support\Facades\Schema;
 use Throwable;
 
 /**
- * Handles WhatsApp device linking (QR / Pairing Code) and live notification delivery.
+ * Handles WhatsApp device linking (QR / Pairing Code) and live notification delivery
+ * across both System-managed gateways and User-owned gateways.
  */
 class WhatsAppService
 {
+    public function __construct(
+        private readonly PlatformControlService $platformControl,
+    ) {}
+
     public function isReady(): bool
     {
         return Schema::hasTable('whatsapp_connections');
+    }
+
+    /**
+     * Resolve effective driver, gateway URL, session name, and API token for a connection.
+     *
+     * @return array{driver: string, gateway_url: string, session_name: string, api_token: string}
+     */
+    public function resolveEndpoint(WhatsappConnection $conn): array
+    {
+        if (($conn->gateway_mode ?? 'custom') === 'system') {
+            $sys = $this->platformControl->all()['whatsapp_system_gateway'] ?? [];
+
+            return [
+                'driver' => (string) ($sys['driver'] ?? 'waha'),
+                'gateway_url' => rtrim((string) ($sys['gateway_url'] ?? ''), '/'),
+                'session_name' => (string) ($sys['session_name'] ?? 'default') ?: 'default',
+                'api_token' => (string) ($sys['api_token'] ?? ''),
+            ];
+        }
+
+        return [
+            'driver' => (string) $conn->driver,
+            'gateway_url' => rtrim((string) $conn->gateway_url, '/'),
+            'session_name' => (string) ($conn->session_name ?: 'default'),
+            'api_token' => (string) ($conn->api_token_encrypted ?? ''),
+        ];
     }
 
     /**
@@ -37,11 +68,13 @@ class WhatsAppService
      */
     public function requestQrCode(WhatsappConnection $conn): array
     {
-        $session = $conn->session_name ?: 'default';
-        $base = rtrim((string) $conn->gateway_url, '/');
-        $headers = $this->gatewayHeaders($conn);
+        $endpoint = $this->resolveEndpoint($conn);
+        $driver = $endpoint['driver'];
+        $session = $endpoint['session_name'];
+        $base = $endpoint['gateway_url'];
+        $headers = $this->gatewayHeaders($driver, $endpoint['api_token']);
 
-        if ($conn->driver === 'waha' && $base !== '') {
+        if ($driver === 'waha' && $base !== '') {
             try {
                 // Ensure session exists/started first.
                 Http::timeout(8)->withHeaders($headers)->post("{$base}/api/sessions", ['name' => $session]);
@@ -76,7 +109,7 @@ class WhatsAppService
             }
         }
 
-        if ($conn->driver === 'evolution' && $base !== '') {
+        if ($driver === 'evolution' && $base !== '') {
             try {
                 $response = Http::timeout(10)
                     ->withHeaders($headers)
@@ -134,11 +167,13 @@ class WhatsAppService
      */
     public function requestPairingCode(WhatsappConnection $conn): array
     {
-        $session = $conn->session_name ?: 'default';
-        $base = rtrim((string) $conn->gateway_url, '/');
-        $headers = $this->gatewayHeaders($conn);
+        $endpoint = $this->resolveEndpoint($conn);
+        $driver = $endpoint['driver'];
+        $session = $endpoint['session_name'];
+        $base = $endpoint['gateway_url'];
+        $headers = $this->gatewayHeaders($driver, $endpoint['api_token']);
 
-        if ($conn->driver === 'waha' && $base !== '') {
+        if ($driver === 'waha' && $base !== '') {
             try {
                 Http::timeout(8)->withHeaders($headers)->post("{$base}/api/sessions", ['name' => $session]);
                 $response = Http::timeout(10)
@@ -169,7 +204,7 @@ class WhatsAppService
             }
         }
 
-        if ($conn->driver === 'evolution' && $base !== '') {
+        if ($driver === 'evolution' && $base !== '') {
             try {
                 $response = Http::timeout(10)
                     ->withHeaders($headers)
@@ -255,11 +290,13 @@ class WhatsAppService
         }
 
         // Otherwise check live status on WAHA/Evolution gateway.
-        $base = rtrim((string) $conn->gateway_url, '/');
-        $session = $conn->session_name ?: 'default';
-        $headers = $this->gatewayHeaders($conn);
+        $endpoint = $this->resolveEndpoint($conn);
+        $driver = $endpoint['driver'];
+        $base = $endpoint['gateway_url'];
+        $session = $endpoint['session_name'];
+        $headers = $this->gatewayHeaders($driver, $endpoint['api_token']);
 
-        if ($conn->driver === 'waha' && $base !== '') {
+        if ($driver === 'waha' && $base !== '') {
             try {
                 $res = Http::timeout(8)->withHeaders($headers)->get("{$base}/api/sessions/{$session}");
                 $status = strtoupper((string) ($res->json('status') ?? ''));
@@ -275,7 +312,7 @@ class WhatsAppService
             }
         }
 
-        if ($conn->driver === 'evolution' && $base !== '') {
+        if ($driver === 'evolution' && $base !== '') {
             try {
                 $res = Http::timeout(8)->withHeaders($headers)->get("{$base}/instance/connectionState/{$session}");
                 $state = strtolower((string) ($res->json('instance.state') ?? $res->json('state') ?? ''));
@@ -320,14 +357,16 @@ class WhatsAppService
     public function sendRawMessage(WhatsappConnection $conn, string $text): array
     {
         $phone = $this->normalizePhone($conn->phone_number);
-        $base = rtrim((string) $conn->gateway_url, '/');
-        $token = (string) ($conn->api_token_encrypted ?? '');
-        $session = $conn->session_name ?: 'default';
+        $endpoint = $this->resolveEndpoint($conn);
+        $driver = $endpoint['driver'];
+        $base = $endpoint['gateway_url'];
+        $token = $endpoint['api_token'];
+        $session = $endpoint['session_name'];
 
         try {
-            $response = match ($conn->driver) {
+            $response = match ($driver) {
                 'waha' => Http::timeout(12)
-                    ->withHeaders($this->gatewayHeaders($conn))
+                    ->withHeaders($this->gatewayHeaders($driver, $token))
                     ->post("{$base}/api/sendText", [
                         'session' => $session,
                         'chatId' => "{$phone}@c.us",
@@ -335,7 +374,7 @@ class WhatsAppService
                     ]),
 
                 'evolution' => Http::timeout(12)
-                    ->withHeaders($this->gatewayHeaders($conn))
+                    ->withHeaders($this->gatewayHeaders($driver, $token))
                     ->post("{$base}/message/sendText/{$session}", [
                         'number' => $phone,
                         'text' => $text,
@@ -397,14 +436,13 @@ class WhatsAppService
     /**
      * @return array<string, string>
      */
-    private function gatewayHeaders(WhatsappConnection $conn): array
+    private function gatewayHeaders(string $driver, string $token): array
     {
-        $token = (string) ($conn->api_token_encrypted ?? '');
         if ($token === '') {
             return ['Accept' => 'application/json'];
         }
 
-        return match ($conn->driver) {
+        return match ($driver) {
             'waha' => ['X-Api-Key' => $token, 'Accept' => 'application/json'],
             'evolution' => ['apikey' => $token, 'Accept' => 'application/json'],
             default => ['Authorization' => "Bearer {$token}", 'Accept' => 'application/json'],

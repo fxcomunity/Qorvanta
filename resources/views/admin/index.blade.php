@@ -78,13 +78,70 @@
                             <span>Tampilkan Banner Global</span>
                         </label>
                         <label class="inline-flex cursor-pointer items-center gap-2 text-cyan-300">
-                            <input type="checkbox" name="broadcast_push" value="1" class="rounded border-white/20 bg-[#07080d] text-cyan-500">
+                            <input type="checkbox" name="broadcast_push" value="1" checked class="rounded border-white/20 bg-[#07080d] text-cyan-500">
                             <span>Kirim juga ke Notif HP / Browser semua user</span>
                         </label>
                     </div>
 
                     <button type="submit" class="rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-500 px-4 py-2 text-xs font-semibold text-white shadow-lg shadow-indigo-950/40 transition hover:from-indigo-500 hover:to-indigo-400">
                         Save &amp; Publish Announcement
+                    </button>
+                </form>
+            </div>
+        </section>
+
+        <!-- System WhatsApp Gateway & Paid Workspace Billing Config -->
+        <section class="grid gap-6 lg:grid-cols-2">
+            <div class="rounded-2xl border border-white/[0.08] bg-[#0d1017]/80 p-6">
+                <h2 class="text-sm font-semibold text-white">System WhatsApp Gateway (Mode "Dari Sistem")</h2>
+                <p class="mt-0.5 text-xs text-zinc-400">Konfigurasi server WA Bridge bawaan platform untuk user yang memilih gateway sistem.</p>
+                <form method="POST" action="{{ route('admin.whatsapp-gateway.update') }}" class="mt-4 space-y-3">
+                    @csrf
+                    <div>
+                        <label class="mb-1 block text-xs text-zinc-300">Gateway URL Sistem</label>
+                        <input type="url" name="gateway_url" value="{{ $controls['whatsapp_system_gateway']['gateway_url'] }}" placeholder="https://wa-gateway.qorvanta.my.id" class="w-full rounded-xl border border-white/[0.09] bg-[#07080d] px-3.5 py-2 font-mono text-xs text-white outline-none focus:border-indigo-400">
+                    </div>
+                    <div>
+                        <label class="mb-1 block text-xs text-zinc-300">Bearer Token (Opsional)</label>
+                        <input type="password" name="bearer_token" value="{{ $controls['whatsapp_system_gateway']['bearer_token'] }}" placeholder="Token rahasia gateway" class="w-full rounded-xl border border-white/[0.09] bg-[#07080d] px-3.5 py-2 font-mono text-xs text-white outline-none focus:border-indigo-400">
+                    </div>
+                    <label class="inline-flex cursor-pointer items-center gap-2 text-xs text-zinc-300">
+                        <input type="checkbox" name="enabled" value="1" @checked($controls['whatsapp_system_gateway']['enabled']) class="rounded border-white/20 bg-[#07080d]">
+                        <span>Aktifkan Gateway Sistem untuk User</span>
+                    </label>
+                    <div>
+                        <button type="submit" class="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500">
+                            Simpan Gateway Sistem
+                        </button>
+                    </div>
+                </form>
+            </div>
+
+            <div class="rounded-2xl border border-white/[0.08] bg-[#0d1017]/80 p-6">
+                <h2 class="text-sm font-semibold text-white">Kontak Pembayaran &amp; Tambah Kuota Workspace</h2>
+                <p class="mt-0.5 text-xs text-zinc-400">Ditampilkan ke user ketika kuota gratis 2 workspace mereka penuh.</p>
+                <form method="POST" action="{{ route('admin.billing-contact.update') }}" class="mt-4 space-y-3">
+                    @csrf
+                    <div class="grid gap-3 sm:grid-cols-2">
+                        <div>
+                            <label class="mb-1 block text-xs text-zinc-300">Nomor WhatsApp Admin</label>
+                            <input type="text" name="whatsapp" required value="{{ $controls['billing']['whatsapp'] }}" class="w-full rounded-xl border border-white/[0.09] bg-[#07080d] px-3.5 py-2 font-mono text-xs text-white outline-none">
+                        </div>
+                        <div>
+                            <label class="mb-1 block text-xs text-zinc-300">Email Admin</label>
+                            <input type="email" name="email" required value="{{ $controls['billing']['email'] }}" class="w-full rounded-xl border border-white/[0.09] bg-[#07080d] px-3.5 py-2 text-xs text-white outline-none">
+                        </div>
+                    </div>
+                    <div>
+                        <label class="mb-1 block text-xs text-zinc-300">Label Harga Tambahan</label>
+                        <input type="text" name="price_label" required value="{{ $controls['billing']['price_label'] }}" class="w-full rounded-xl border border-white/[0.09] bg-[#07080d] px-3.5 py-2 text-xs text-white outline-none">
+                    </div>
+                    <div>
+                        <label class="mb-1 block text-xs text-zinc-300">Catatan Pembayaran</label>
+                        <input type="text" name="note" required value="{{ $controls['billing']['note'] }}" class="w-full rounded-xl border border-white/[0.09] bg-[#07080d] px-3.5 py-2 text-xs text-white outline-none">
+                    </div>
+                    <button type="submit" class="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-500">
+                        Simpan Info Pembayaran
                     </button>
                 </form>
             </div>
@@ -175,7 +232,17 @@
                                         {{ $u->is_active ? 'Active' : 'Suspended' }}
                                     </span>
                                 </td>
-                                <td class="py-3 font-mono text-zinc-300">{{ $u->workspaces_count }}</td>
+                                <td class="py-3 font-mono text-zinc-300">
+                                    <div class="flex flex-wrap items-center gap-1.5">
+                                        <span>{{ $u->owned_workspaces_count }} /</span>
+                                        <form method="POST" action="{{ route('admin.users.workspace-limit', $u) }}" class="inline-flex items-center gap-1">
+                                            @csrf
+                                            @method('PATCH')
+                                            <input type="number" name="workspace_limit" min="1" max="100" value="{{ $u->workspace_limit ?? 2 }}" class="w-14 rounded-lg border border-white/[0.1] bg-[#07080d] px-2 py-1 text-xs text-white">
+                                            <button type="submit" class="rounded-lg bg-indigo-600/80 px-2 py-1 text-[10px] font-semibold text-white hover:bg-indigo-500">Set</button>
+                                        </form>
+                                    </div>
+                                </td>
                                 <td class="py-3 text-zinc-400">{{ $u->last_login_at?->diffForHumans() ?? '—' }}</td>
                                 <td class="py-3 text-right">
                                     @if ($u->id !== $actor->id && ($actor->isAdmin() || ! $u->isAdmin()))

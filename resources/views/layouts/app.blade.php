@@ -8,9 +8,8 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="csrf-token" content="{{ csrf_token() }}">
-    <link rel="manifest" href="{{ asset('manifest.webmanifest') }}">
-    <link rel="icon" type="image/svg+xml" href="{{ asset('icons/hermes-icon.svg') }}">
-    <title>{{ $title ?? 'Hermes' }} — Hermes AI Agent</title>
+    <x-seo-meta :title="($title ?? 'Hermes') . ' — Qorvanta Hermes'" robots="noindex, nofollow" />
+    <title>{{ $title ?? 'Hermes' }} — Qorvanta Hermes</title>
     @vite(['resources/css/app.css', 'resources/js/app.js'])
     @livewireStyles
 </head>
@@ -28,6 +27,8 @@
             'models' => 'M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z',
             'usage' => 'M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z',
             'whatsapp' => 'M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z',
+            'emails' => 'M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z',
+            'backups' => 'M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M9 19l3 3m0 0l3-3m-3 3V10',
             'workspaces' => 'M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10',
             'settings' => 'M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4',
             'admin' => 'M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z',
@@ -51,15 +52,13 @@
             :class="mobileNavOpen ? 'translate-x-0 shadow-2xl shadow-black' : '-translate-x-full lg:translate-x-0'"
             class="fixed inset-y-0 left-0 z-50 flex w-72 max-w-[85vw] flex-col border-r border-white/[0.08] bg-[#0a0c12] transition-transform duration-200 ease-out lg:static lg:w-64"
         >
-            <div class="flex h-16 items-center justify-between border-b border-white/[0.08] px-5">
-                <a href="{{ route('dashboard') }}" class="flex items-center gap-3" @click="mobileNavOpen = false">
-                    <span class="flex h-8 w-8 items-center justify-center rounded-lg border border-indigo-400/30 bg-gradient-to-br from-indigo-500/25 to-cyan-500/15 text-sm font-bold text-indigo-200">
-                        H
-                    </span>
-                    <div>
-                        <span class="block text-sm font-semibold tracking-tight text-white">Hermes</span>
-                        <span class="block text-[11px] text-zinc-500">AI Agent Platform</span>
-                    </div>
+            <div class="flex h-16 items-center justify-between border-b border-white/[0.08] px-4">
+                <a href="{{ route('dashboard') }}" class="flex items-center gap-3 min-w-0" @click="mobileNavOpen = false">
+                    <img
+                        src="{{ asset('images/qorvanta-hermes-logo.png') }}"
+                        alt="Qorvanta Hermes"
+                        class="h-10 w-auto max-w-[175px] rounded-xl object-contain shadow-md shadow-indigo-500/10"
+                    />
                 </a>
                 <button
                     type="button"
@@ -156,7 +155,7 @@
         <!-- Main Column -->
         <div class="flex min-w-0 flex-1 flex-col">
             <!-- Topbar -->
-            <header class="sticky top-0 z-30 flex h-16 items-center justify-between gap-2 border-b border-white/[0.08] bg-[#07080d]/90 px-3 backdrop-blur-xl sm:px-6">
+            <header class="sticky top-0 z-30 flex h-16 items-center justify-between gap-2 border-b border-white/[0.08] bg-[#07080d]/95 px-3 sm:px-6">
                 <div class="flex min-w-0 items-center gap-2.5 sm:gap-3">
                     <!-- Android / Mobile Hamburger Button -->
                     <button
@@ -438,8 +437,8 @@
                 if ('Notification' in window && Notification.permission === 'granted') {
                     const options = {
                         body,
-                        icon: '/icons/hermes-icon.svg',
-                        badge: '/icons/hermes-icon.svg',
+                        icon: '/images/qh-favicon.png',
+                        badge: '/images/qh-favicon.png',
                         tag: 'hermes-' + (notif.id || Date.now()),
                         renotify: true,
                         requireInteraction: severity === 'urgent',
@@ -528,7 +527,9 @@
 
                 async poll() {
                     try {
-                        const res = await fetch(@json(route('notifications.poll')), {
+                        const sinceId = Number(localStorage.getItem('hermes_last_notif_id') || '0');
+                        const pollUrl = @json(route('notifications.poll')) + '?since_id=' + encodeURIComponent(sinceId);
+                        const res = await fetch(pollUrl, {
                             headers: { 'Accept': 'application/json' },
                         });
                         if (!res.ok) return;
@@ -536,9 +537,33 @@
                         this.unreadCount = data.unread_count || 0;
                         this.recent = data.recent || [];
 
+                        let maxNotifId = Number(data.latest_id || sinceId);
+
                         if (Array.isArray(data.pending)) {
                             for (const n of data.pending) {
+                                const nid = Number(n.id || 0);
+                                if (nid > 0 && nid <= sinceId) continue;
                                 await window.HermesNotifier.showHeadsUp(n);
+                                if (nid > maxNotifId) maxNotifId = nid;
+                            }
+                        }
+
+                        if (maxNotifId > sinceId) {
+                            localStorage.setItem('hermes_last_notif_id', String(maxNotifId));
+                        }
+
+                        // Multi-device Global Announcement push delivery (HP & Laptop receive independently)
+                        if (data.announcement && data.announcement.enabled && data.announcement.updated_at) {
+                            const annKey = 'hermes_last_ann_ts';
+                            if (localStorage.getItem(annKey) !== data.announcement.updated_at) {
+                                localStorage.setItem(annKey, data.announcement.updated_at);
+                                await window.HermesNotifier.showHeadsUp({
+                                    id: 'ann-' + data.announcement.updated_at,
+                                    title: data.announcement.title || 'Pengumuman Global Hermes',
+                                    body: data.announcement.message || '',
+                                    severity: 'urgent',
+                                    action_url: '/dashboard',
+                                });
                             }
                         }
                     } catch {}

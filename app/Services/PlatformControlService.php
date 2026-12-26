@@ -9,15 +9,15 @@ use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 
 /**
- * Manages global platform maintenance mode and announcement state with file/cache fallback.
+ * Manages global platform maintenance, announcements, system WA gateway, and workspace billing contact.
  */
 class PlatformControlService
 {
-    private const CACHE_KEY = 'hermes_platform_controls_v1';
+    private const CACHE_KEY = 'hermes_platform_controls_v3';
     private const FALLBACK_FILE = 'hermes_platform_controls.json';
 
     /**
-     * @return array{maintenance: array{enabled: bool, message: string, updated_at: ?string}, announcement: array{enabled: bool, title: string, message: string, level: string, updated_at: ?string}}
+     * @return array<string, array<string, mixed>>
      */
     public function all(): array
     {
@@ -35,58 +35,125 @@ class PlatformControlService
                     'level' => 'info',
                     'updated_at' => null,
                 ],
+                'whatsapp_system_gateway' => [
+                    'enabled' => (bool) env('HERMES_WA_SYSTEM_ENABLED', false),
+                    'driver' => env('HERMES_WA_SYSTEM_DRIVER', 'waha'),
+                    'gateway_url' => env('HERMES_WA_SYSTEM_URL', ''),
+                    'session_name' => env('HERMES_WA_SYSTEM_SESSION', 'default'),
+                    'api_token' => env('HERMES_WA_SYSTEM_TOKEN', ''),
+                    'bearer_token' => env('HERMES_WA_SYSTEM_TOKEN', ''),
+                ],
+                'billing' => [
+                    'default_workspace_limit' => 2,
+                    'whatsapp' => '6281234567890',
+                    'email' => '19250779@bsi.ac.id',
+                    'price_label' => 'Rp 25.000 / tambahan workspace',
+                    'note' => 'Hubungi Admin via WhatsApp atau Email untuk aktivasi tambahan slot workspace berbayar.',
+                ],
             ];
+
+            $loaded = $defaults;
 
             if (Schema::hasTable('platform_settings')) {
                 $rows = PlatformSetting::query()
-                    ->whereIn('key', ['maintenance', 'announcement'])
+                    ->whereIn('key', array_keys($defaults))
                     ->pluck('value', 'key')
                     ->all();
 
-                return [
-                    'maintenance' => array_merge($defaults['maintenance'], is_array($rows['maintenance'] ?? null) ? $rows['maintenance'] : []),
-                    'announcement' => array_merge($defaults['announcement'], is_array($rows['announcement'] ?? null) ? $rows['announcement'] : []),
-                ];
-            }
-
-            if (Storage::disk('local')->exists(self::FALLBACK_FILE)) {
+                foreach ($defaults as $key => $def) {
+                    $loaded[$key] = array_merge($def, is_array($rows[$key] ?? null) ? $rows[$key] : []);
+                }
+            } elseif (Storage::disk('local')->exists(self::FALLBACK_FILE)) {
                 $decoded = json_decode((string) Storage::disk('local')->get(self::FALLBACK_FILE), true);
                 if (is_array($decoded)) {
-                    return [
-                        'maintenance' => array_merge($defaults['maintenance'], is_array($decoded['maintenance'] ?? null) ? $decoded['maintenance'] : []),
-                        'announcement' => array_merge($defaults['announcement'], is_array($decoded['announcement'] ?? null) ? $decoded['announcement'] : []),
-                    ];
+                    foreach ($defaults as $key => $def) {
+                        $loaded[$key] = array_merge($def, is_array($decoded[$key] ?? null) ? $decoded[$key] : []);
+                    }
                 }
             }
 
-            return $defaults;
+            // Keep backward-compatible token alias synced.
+            $token = (string) ($loaded['whatsapp_system_gateway']['bearer_token'] ?: $loaded['whatsapp_system_gateway']['api_token'] ?: '');
+            $loaded['whatsapp_system_gateway']['bearer_token'] = $token;
+            $loaded['whatsapp_system_gateway']['api_token'] = $token;
+
+            return $loaded;
         });
+    }
+
+    /**
+     * @return array{whatsapp: string, email: string, price_label: string, note: string, default_workspace_limit: int}
+     */
+    public function billingContact(): array
+    {
+        $b = $this->all()['billing'];
+
+        return [
+            'default_workspace_limit' => (int) ($b['default_workspace_limit'] ?? 2),
+            'whatsapp' => (string) ($b['whatsapp'] ?? $b['admin_whatsapp'] ?? '6281234567890'),
+            'email' => (string) ($b['email'] ?? $b['admin_email'] ?? '19250779@bsi.ac.id'),
+            'price_label' => (string) ($b['price_label'] ?? $b['extra_workspace_price'] ?? 'Rp 25.000 / tambahan workspace'),
+            'note' => (string) ($b['note'] ?? 'Hubungi Admin via WhatsApp atau Email untuk penambahan kuota workspace.'),
+        ];
     }
 
     public function updateMaintenance(bool $enabled, string $message, ?User $actor = null): void
     {
-        $payload = [
+        $this->persist('maintenance', [
             'enabled' => $enabled,
             'message' => trim($message) ?: 'Sistem Hermes sedang dalam pemeliharaan berkala.',
             'updated_at' => now()->toIso8601String(),
-        ];
-
-        $this->persist('maintenance', $payload, $actor);
+        ], $actor);
     }
 
     public function updateAnnouncement(bool $enabled, string $title, string $message, string $level, ?User $actor = null): void
     {
         $safeLevel = in_array($level, ['info', 'warning', 'urgent'], true) ? $level : 'info';
 
-        $payload = [
+        $this->persist('announcement', [
             'enabled' => $enabled,
             'title' => trim($title),
             'message' => trim($message),
             'level' => $safeLevel,
             'updated_at' => now()->toIso8601String(),
-        ];
+        ], $actor);
+    }
 
-        $this->persist('announcement', $payload, $actor);
+    public function updateSystemWhatsAppGateway(
+        string $gatewayUrl,
+        string $bearerToken,
+        bool $enabled,
+        ?User $actor = null,
+        string $driver = 'waha',
+        string $sessionName = 'default',
+    ): void {
+        $current = $this->all()['whatsapp_system_gateway'];
+        $cleanToken = trim($bearerToken) !== '' ? trim($bearerToken) : (string) ($current['bearer_token'] ?? '');
+
+        $this->persist('whatsapp_system_gateway', [
+            'enabled' => $enabled,
+            'driver' => trim($driver) ?: ($current['driver'] ?? 'waha'),
+            'gateway_url' => trim($gatewayUrl),
+            'session_name' => trim($sessionName) ?: ($current['session_name'] ?? 'default'),
+            'api_token' => $cleanToken,
+            'bearer_token' => $cleanToken,
+        ], $actor);
+    }
+
+    public function updateBillingContact(
+        string $whatsapp,
+        string $email,
+        string $priceLabel,
+        string $note,
+        ?User $actor = null,
+    ): void {
+        $this->persist('billing', [
+            'default_workspace_limit' => 2,
+            'whatsapp' => preg_replace('/\D+/', '', $whatsapp) ?: '6281234567890',
+            'email' => trim($email) ?: '19250779@bsi.ac.id',
+            'price_label' => trim($priceLabel) ?: 'Rp 25.000 / tambahan workspace',
+            'note' => trim($note),
+        ], $actor);
     }
 
     /**

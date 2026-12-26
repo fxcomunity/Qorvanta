@@ -49,6 +49,8 @@ public class MainActivity extends Activity {
     private final AtomicInteger notificationSequence = new AtomicInteger(100);
     private final AtomicBoolean isForeground = new AtomicBoolean(true);
     private ScheduledExecutorService backgroundPoller;
+    private long lastPolledNotifId = 0L;
+    private String lastAnnouncementUpdatedAt = "";
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -168,7 +170,15 @@ public class MainActivity extends Activity {
                 return;
             }
             try {
-                String pollEndpoint = resolveUrl(appUrl, "/notifications/poll");
+                android.content.SharedPreferences prefs = getSharedPreferences("hermes_notif_prefs", MODE_PRIVATE);
+                if (lastPolledNotifId == 0L) {
+                    lastPolledNotifId = prefs.getLong("last_notif_id", 0L);
+                }
+                if (lastAnnouncementUpdatedAt.isEmpty()) {
+                    lastAnnouncementUpdatedAt = prefs.getString("last_ann_ts", "");
+                }
+
+                String pollEndpoint = resolveUrl(appUrl, "/notifications/poll?since_id=" + lastPolledNotifId);
                 String cookies = CookieManager.getInstance().getCookie(appUrl);
                 if (cookies == null || cookies.isEmpty()) {
                     return;
@@ -196,19 +206,41 @@ public class MainActivity extends Activity {
                 conn.disconnect();
 
                 JSONObject json = new JSONObject(sb.toString());
+                long latestId = json.optLong("latest_id", lastPolledNotifId);
+
                 JSONArray pending = json.optJSONArray("pending");
-                if (pending == null || pending.length() == 0) {
-                    return;
+                if (pending != null && pending.length() > 0) {
+                    for (int i = 0; i < pending.length(); i++) {
+                        JSONObject item = pending.optJSONObject(i);
+                        if (item == null) continue;
+                        long itemId = item.optLong("id", 0L);
+                        if (itemId > 0L && itemId <= lastPolledNotifId) continue;
+                        String title = item.optString("title", "Hermes Alert");
+                        String body = item.optString("body", "");
+                        String severity = item.optString("severity", "alert");
+                        String actionUrl = item.optString("action_url", "/tasks");
+                        runOnUiThread(() -> dispatchSystemNotification(title, body, severity, actionUrl));
+                        if (itemId > latestId) {
+                            latestId = itemId;
+                        }
+                    }
                 }
 
-                for (int i = 0; i < pending.length(); i++) {
-                    JSONObject item = pending.optJSONObject(i);
-                    if (item == null) continue;
-                    String title = item.optString("title", "Hermes Alert");
-                    String body = item.optString("body", "");
-                    String severity = item.optString("severity", "alert");
-                    String actionUrl = item.optString("action_url", "/tasks");
-                    runOnUiThread(() -> dispatchSystemNotification(title, body, severity, actionUrl));
+                if (latestId > lastPolledNotifId) {
+                    lastPolledNotifId = latestId;
+                    prefs.edit().putLong("last_notif_id", lastPolledNotifId).apply();
+                }
+
+                JSONObject announcement = json.optJSONObject("announcement");
+                if (announcement != null && announcement.optBoolean("enabled", false)) {
+                    String updatedAt = announcement.optString("updated_at", "");
+                    if (!updatedAt.isEmpty() && !updatedAt.equals(lastAnnouncementUpdatedAt)) {
+                        lastAnnouncementUpdatedAt = updatedAt;
+                        prefs.edit().putString("last_ann_ts", updatedAt).apply();
+                        String title = announcement.optString("title", "Pengumuman Global Hermes");
+                        String body = announcement.optString("message", "");
+                        runOnUiThread(() -> dispatchSystemNotification(title, body, "urgent", "/dashboard"));
+                    }
                 }
             } catch (Exception ignored) {
             }

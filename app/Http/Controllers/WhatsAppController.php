@@ -5,15 +5,18 @@ namespace App\Http\Controllers;
 use App\Models\WhatsappConnection;
 use App\Models\Workspace;
 use App\Services\AuditLogService;
+use App\Services\PlatformControlService;
 use App\Services\WhatsAppService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\View\View;
 
 class WhatsAppController extends Controller
 {
     public function __construct(
         private readonly WhatsAppService $whatsApp,
+        private readonly PlatformControlService $platformControl,
         private readonly AuditLogService $auditLogService,
     ) {}
 
@@ -31,9 +34,12 @@ class WhatsAppController extends Controller
                 ->get()
             : collect();
 
+        $systemGateway = $this->platformControl->all()['whatsapp_system_gateway'] ?? [];
+
         return view('whatsapp.index', [
             'ready' => $ready,
             'connections' => $connections,
+            'systemGateway' => $systemGateway,
         ]);
     }
 
@@ -48,7 +54,8 @@ class WhatsAppController extends Controller
 
         $validated = $request->validate([
             'label' => ['required', 'string', 'min:2', 'max:120'],
-            'driver' => ['required', 'in:waha,evolution,fonnte,wablas,cloud_api,webhook'],
+            'gateway_mode' => ['nullable', 'in:system,custom'],
+            'driver' => ['nullable', 'in:waha,evolution,fonnte,wablas,cloud_api,webhook'],
             'gateway_url' => ['nullable', 'url', 'max:500'],
             'session_name' => ['nullable', 'string', 'max:120'],
             'phone_number' => ['required', 'string', 'min:8', 'max:32'],
@@ -56,30 +63,53 @@ class WhatsAppController extends Controller
             'link_method' => ['required', 'in:qr,code,direct'],
         ]);
 
+        $systemGateway = $this->platformControl->all()['whatsapp_system_gateway'] ?? [];
+        $mode = $validated['gateway_mode'] ?? (! empty($validated['gateway_url']) ? 'custom' : (! empty($systemGateway['gateway_url']) ? 'system' : 'custom'));
+
+        if ($mode === 'system' && empty($systemGateway['gateway_url'])) {
+            return back()->withInput()->withErrors([
+                'gateway_mode' => 'Gateway sistem belum dikonfigurasi oleh Admin. Pilih "Punya Sendiri" atau minta Admin mengisi URL gateway sistem di Admin Panel.',
+            ]);
+        }
+
         $phone = $this->whatsApp->normalizePhone($validated['phone_number']);
         if (strlen($phone) < 9) {
             return back()->withInput()->withErrors(['phone_number' => 'Nomor WhatsApp tidak valid (contoh: 081234567890 atau 6281234567890).']);
         }
 
-        $conn = WhatsappConnection::create([
+        $attributes = [
             'workspace_id' => $workspace->id,
             'user_id' => $request->user()->id,
             'label' => trim($validated['label']),
-            'driver' => $validated['driver'],
-            'gateway_url' => $validated['gateway_url'] ?: null,
-            'session_name' => trim((string) ($validated['session_name'] ?? '')) ?: 'default',
+            'driver' => $mode === 'system' ? ($systemGateway['driver'] ?? 'waha') : ($validated['driver'] ?? 'waha'),
+            'gateway_url' => $mode === 'system' ? null : ($validated['gateway_url'] ?: null),
+            'session_name' => $mode === 'system'
+                ? ($systemGateway['session_name'] ?? 'default')
+                : (trim((string) ($validated['session_name'] ?? '')) ?: 'default'),
             'phone_number' => $phone,
-            'api_token_encrypted' => ! empty($validated['api_token']) ? trim($validated['api_token']) : null,
+            'api_token_encrypted' => $mode === 'system'
+                ? null
+                : (! empty($validated['api_token']) ? trim($validated['api_token']) : null),
             'status' => 'pending',
             'notify_enabled' => true,
-        ]);
+        ];
+
+        if (Schema::hasColumn('whatsapp_connections', 'gateway_mode')) {
+            $attributes['gateway_mode'] = $mode;
+        }
+
+        if (Schema::hasColumn('whatsapp_connections', 'gateway_mode')) {
+            $attributes['gateway_mode'] = $mode;
+        }
+
+        $conn = WhatsappConnection::create($attributes);
 
         $this->auditLogService->record(
             action: 'whatsapp.connection_created',
             user: $request->user(),
             workspace: $workspace,
             auditable: $conn,
-            context: ['driver' => $conn->driver, 'phone' => $conn->phone_number],
+            context: ['gateway_mode' => $mode, 'driver' => $conn->driver, 'phone' => $conn->phone_number],
             request: $request,
         );
 
@@ -95,7 +125,6 @@ class WhatsAppController extends Controller
             return redirect()->route('whatsapp.index')->with('status', $codeRes['message']);
         }
 
-        // Direct API token connection test.
         $sent = $this->whatsApp->sendNotification($conn, 'Hermes WhatsApp Terhubung', 'Notifikasi AI Agent & jadwal Hermes siap dikirim ke WhatsApp ini.', 'alert');
         if ($sent['ok']) {
             $conn->update(['status' => 'connected', 'connected_at' => now()]);

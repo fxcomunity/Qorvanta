@@ -34,6 +34,7 @@ class UsageController extends Controller
         return response()->json([
             'updated_at' => now()->toIso8601String(),
             'totals' => $summary['totals'],
+            'daily_series' => $summary['daily_series'],
             'by_api_key' => $summary['by_api_key']->values(),
             'by_model' => $summary['by_model']->values(),
             'recent' => $summary['recent']->map(fn ($row) => [

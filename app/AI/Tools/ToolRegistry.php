@@ -2,11 +2,13 @@
 
 namespace App\AI\Tools;
 
+use App\AI\Tools\BuiltIn\BackupToDriveTool;
 use App\AI\Tools\BuiltIn\CalculatorTool;
 use App\AI\Tools\BuiltIn\DateTimeTool;
 use App\AI\Tools\BuiltIn\DocumentSummarizerTool;
 use App\AI\Tools\BuiltIn\FileReaderTool;
 use App\AI\Tools\BuiltIn\ScheduleTaskTool;
+use App\AI\Tools\BuiltIn\SendEmailTool;
 use App\AI\Tools\BuiltIn\SendNotificationTool;
 use App\AI\Tools\BuiltIn\TextProcessingTool;
 use App\AI\Tools\BuiltIn\WebSearchTool;
@@ -43,6 +45,8 @@ class ToolRegistry
             new DocumentSummarizerTool(),
             new ScheduleTaskTool(),
             new SendNotificationTool(),
+            new SendEmailTool(),
+            new BackupToDriveTool(),
         ] as $tool) {
             $this->register($tool);
         }

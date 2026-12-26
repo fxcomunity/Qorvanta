@@ -6,6 +6,7 @@ use App\Models\AgentNotification;
 use App\Models\ScheduledTask;
 use App\Models\Workspace;
 use App\Services\NotificationDispatcherService;
+use App\Services\PlatformControlService;
 use Cron\CronExpression;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -16,6 +17,7 @@ class NotificationController extends Controller
 {
     public function __construct(
         private readonly NotificationDispatcherService $dispatcher,
+        private readonly PlatformControlService $platformControl,
     ) {}
 
     public function poll(Request $request): JsonResponse
@@ -24,27 +26,50 @@ class NotificationController extends Controller
         /** @var Workspace $workspace */
         $workspace = $request->attributes->get('workspace');
 
+        $sinceId = max(0, (int) $request->query('since_id', 0));
+        $controls = $this->platformControl->all();
+        $announcement = $controls['announcement'] ?? [];
+
         if (! $this->dispatcher->isReady()) {
             return response()->json([
                 'ready' => false,
                 'pending' => [],
                 'unread_count' => 0,
+                'latest_id' => 0,
+                'announcement' => $announcement,
             ]);
         }
 
         // Opportunistically dispatch due active scheduled tasks for this workspace (throttled via lock).
         $this->dispatchDueTasks($workspace);
 
-        $pending = AgentNotification::query()
+        // Multi-device safe: deliver any notifications newer than this device's since_id OR not yet delivered anywhere.
+        $pendingQuery = AgentNotification::query()
             ->where('user_id', $user->id)
-            ->whereNull('delivered_at')
             ->orderBy('id')
-            ->limit(10)
-            ->get();
+            ->limit(10);
 
-        if ($pending->isNotEmpty()) {
+        if ($sinceId > 0) {
+            $pendingQuery->where('id', '>', $sinceId);
+        } elseif ($request->has('since_id')) {
+            // New device/tab (since_id=0): receive undelivered alerts + unread alerts from last 15 minutes.
+            $pendingQuery->where(function ($q): void {
+                $q->whereNull('delivered_at')
+                    ->orWhere(function ($recent): void {
+                        $recent->whereNull('read_at')->where('created_at', '>=', now()->subMinutes(15));
+                    });
+            });
+        } else {
+            // Legacy poll without since_id: return only notifications not yet marked delivered.
+            $pendingQuery->whereNull('delivered_at');
+        }
+
+        $pending = $pendingQuery->get();
+
+        $undeliveredIds = $pending->whereNull('delivered_at')->pluck('id');
+        if ($undeliveredIds->isNotEmpty()) {
             AgentNotification::query()
-                ->whereIn('id', $pending->pluck('id'))
+                ->whereIn('id', $undeliveredIds)
                 ->update(['delivered_at' => now()]);
         }
 
@@ -56,12 +81,16 @@ class NotificationController extends Controller
         $recent = AgentNotification::query()
             ->where('user_id', $user->id)
             ->latest('id')
-            ->limit(10)
+            ->limit(12)
             ->get();
+
+        $latestId = (int) ($recent->first()?->id ?? $sinceId);
 
         return response()->json([
             'ready' => true,
             'unread_count' => $unreadCount,
+            'latest_id' => $latestId,
+            'announcement' => $announcement,
             'pending' => $pending->map(fn ($n) => [
                 'id' => $n->id,
                 'title' => $n->title,

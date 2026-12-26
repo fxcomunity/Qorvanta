@@ -11,6 +11,7 @@ class WhatsappConnection extends Model
         'workspace_id',
         'user_id',
         'label',
+        'gateway_mode',
         'driver',
         'gateway_url',
         'session_name',

@@ -2,11 +2,11 @@
 
 namespace App\Http\Controllers;
 
-use App\AI\Agent\AgentLoop;
 use App\Models\Conversation;
 use App\Models\ModelProvider;
 use App\Models\UploadedFile;
 use App\Models\Workspace;
+use App\Services\ChatService;
 use App\Services\UsageTrackerService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -18,7 +18,7 @@ use Throwable;
 class ChatController extends Controller
 {
     public function __construct(
-        private readonly AgentLoop $agentLoop,
+        private readonly ChatService $chatService,
         private readonly UsageTrackerService $usageTracker,
     ) {}
 
@@ -51,10 +51,6 @@ class ChatController extends Controller
             ? $conversation->messages()->orderBy('id')->get()
             : collect();
 
-        $latestRun = $conversation
-            ? $workspace->agentRuns()->where('conversation_id', $conversation->id)->with('steps')->latest('id')->first()
-            : null;
-
         $files = $conversation
             ? UploadedFile::query()->where('workspace_id', $workspace->id)->where('conversation_id', $conversation->id)->latest()->get()
             : collect();
@@ -64,7 +60,6 @@ class ChatController extends Controller
             'activeConversation' => $conversation,
             'messages' => $messages,
             'providers' => $providers,
-            'latestRun' => $latestRun,
             'files' => $files,
             'usageSummary' => $this->usageTracker->summaryForWorkspace($workspace),
         ]);
@@ -90,7 +85,7 @@ class ChatController extends Controller
             'workspace_id' => $workspace->id,
             'user_id' => $request->user()->id,
             'model_provider_id' => $defaultProvider?->id,
-            'title' => trim((string) ($validated['title'] ?? '')) ?: 'New Agent Session',
+            'title' => trim((string) ($validated['title'] ?? '')) ?: 'New Chat',
             'model' => $defaultProvider?->default_model,
             'system_prompt' => $validated['system_prompt'] ?? null,
             'last_message_at' => now(),
@@ -146,49 +141,36 @@ class ChatController extends Controller
             ]);
         }
 
-        if ($conversation->title === 'New Agent Session' || $conversation->title === 'New Conversation') {
+        if (in_array($conversation->title, ['New Chat', 'New Agent Session', 'New Conversation'], true)) {
             $conversation->forceFill([
-                'title' => Str::limit(preg_replace('/\s+/', ' ', $validated['message']) ?? 'Agent Session', 60),
+                'title' => Str::limit(preg_replace('/\s+/', ' ', $validated['message']) ?? 'New Chat', 60),
             ])->save();
         }
 
         try {
-            $run = $this->agentLoop->execute(
+            $result = $this->chatService->reply(
                 workspace: $workspace,
                 user: $request->user(),
                 conversation: $conversation,
                 providerModel: $provider,
-                instruction: $validated['message'],
-                options: [
-                    'model' => ! empty($validated['model']) ? $validated['model'] : $provider->default_model,
-                    'client_api_key' => $validated['client_api_key'] ?? null,
-                    'max_iterations' => $validated['max_iterations'] ?? null,
-                ],
+                userText: $validated['message'],
+                model: ! empty($validated['model']) ? $validated['model'] : $provider->default_model,
+                clientApiKey: $validated['client_api_key'] ?? null,
             );
 
-            $assistantMessage = $conversation->messages()->where('role', 'assistant')->latest('id')->first();
+            $assistantMessage = $result['assistant_message'];
 
             return response()->json([
                 'ok' => true,
+                'mode' => 'chat',
                 'conversation_title' => $conversation->fresh()->title,
                 'assistant_message' => [
-                    'id' => $assistantMessage?->id,
-                    'content' => $assistantMessage?->content ?? $run->final_output,
-                    'model' => $assistantMessage?->model,
-                    'total_tokens' => $assistantMessage?->total_tokens ?? 0,
-                    'created_at' => $assistantMessage?->created_at?->diffForHumans(),
-                ],
-                'agent_run' => [
-                    'id' => $run->id,
-                    'status' => $run->status,
-                    'iterations' => $run->iteration_count,
-                    'steps' => $run->steps->map(fn ($s) => [
-                        'step_number' => $s->step_number,
-                        'type' => $s->type,
-                        'status' => $s->status,
-                        'title' => $s->title,
-                        'duration_ms' => $s->duration_ms,
-                    ])->values(),
+                    'id' => $assistantMessage->id,
+                    'role' => 'assistant',
+                    'content' => $assistantMessage->content,
+                    'model' => $assistantMessage->model,
+                    'total_tokens' => $assistantMessage->total_tokens ?? 0,
+                    'created_at' => $assistantMessage->created_at?->diffForHumans(),
                 ],
                 'usage_totals' => $this->usageTracker->summaryForWorkspace($workspace)['totals'],
             ]);
