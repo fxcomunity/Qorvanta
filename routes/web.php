@@ -146,6 +146,7 @@ Route::middleware(['auth', 'workspace.active'])->group(function (): void {
     // Email Automation & AI Reply
     Route::get('/emails', [EmailController::class, 'index'])->name('emails.index');
     Route::post('/emails/accounts', [EmailController::class, 'storeAccount'])->name('emails.accounts.store');
+    Route::post('/emails/accounts/{emailAccount}/sync', [EmailController::class, 'syncInbox'])->name('emails.accounts.sync');
     Route::delete('/emails/accounts/{emailAccount}', [EmailController::class, 'destroyAccount'])->name('emails.accounts.destroy');
     Route::post('/emails/send', [EmailController::class, 'send'])->name('emails.send');
 

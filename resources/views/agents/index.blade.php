@@ -25,7 +25,7 @@
             <div class="flex flex-wrap items-center justify-between gap-3">
                 <div>
                     <h2 class="text-sm font-semibold text-white">Launch Autonomous AgentRun</h2>
-                    <p class="mt-0.5 text-xs text-zinc-400">Jalankan instruksi multi-step dengan tool calling (termasuk <code class="text-indigo-300">schedule_task</code>), workspace memory, dan active skills.</p>
+                    <p class="mt-0.5 text-xs text-zinc-400">Jalankan instruksi multi-step otonom dengan tool calling (<code class="text-indigo-300">schedule_task</code>, <code class="text-indigo-300">send_notification</code>, <code class="text-indigo-300">send_email</code>, <code class="text-indigo-300">backup_to_drive</code>), memory, dan active skills.</p>
                 </div>
                 <div class="flex flex-wrap items-center gap-2">
                     <button
@@ -36,7 +36,7 @@
                     >
                         <span x-text="clientKey ? 'Key: ' + window.HermesVault.maskKey(clientKey) : 'Set Client Key'"></span>
                     </button>
-                    <a href="{{ route('chat.index') }}" class="text-xs font-medium text-indigo-300 hover:text-indigo-200">Open Full Chat Console &rarr;</a>
+                    <a href="{{ route('chat.index') }}" class="text-xs font-medium text-indigo-300 hover:text-indigo-200">Open ChatGPT-style Chat &rarr;</a>
                 </div>
             </div>
 

@@ -66,6 +66,8 @@ class EmailController extends Controller
             'smtp_host' => ['required', 'string', 'max:180'],
             'smtp_port' => ['required', 'integer', 'min:1', 'max:65535'],
             'smtp_encryption' => ['required', 'in:tls,ssl,none'],
+            'imap_host' => ['nullable', 'string', 'max:180'],
+            'imap_port' => ['nullable', 'integer', 'min:1', 'max:65535'],
             'username' => ['nullable', 'string', 'max:180'],
             'password' => ['required', 'string', 'max:500'],
         ]);
@@ -81,6 +83,8 @@ class EmailController extends Controller
             'smtp_host' => $validated['smtp_host'],
             'smtp_port' => (int) $validated['smtp_port'],
             'smtp_encryption' => $validated['smtp_encryption'],
+            'imap_host' => $validated['imap_host'] ?? null,
+            'imap_port' => ! empty($validated['imap_port']) ? (int) $validated['imap_port'] : 993,
             'username' => $validated['username'] ?? $validated['from_email'],
             'password_encrypted' => $validated['password'],
             'is_active' => true,
@@ -158,6 +162,21 @@ class EmailController extends Controller
         }
 
         return back()->with('status', "Email terkirim ke {$record->to_email} ({$record->subject}).");
+    }
+
+    public function syncInbox(Request $request, EmailAccount $emailAccount): RedirectResponse
+    {
+        /** @var Workspace $workspace */
+        $workspace = $request->attributes->get('workspace');
+        abort_unless($emailAccount->workspace_id === $workspace->id, 403);
+
+        try {
+            $count = $this->emailService->syncImapInbox($emailAccount);
+
+            return back()->with('status', "Sinkronisasi IMAP selesai: {$count} email baru diambil.");
+        } catch (Throwable $e) {
+            return back()->withErrors(['email' => $e->getMessage()]);
+        }
     }
 
     public function destroyAccount(Request $request, EmailAccount $emailAccount): RedirectResponse

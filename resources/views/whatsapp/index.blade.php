@@ -74,20 +74,14 @@
                             <input type="url" name="gateway_url" x-model="gatewayUrl" placeholder="https://wa-gateway.domain.com" class="w-full rounded-xl border border-white/[0.09] bg-[#07080d] px-3.5 py-2 font-mono text-xs text-zinc-100 outline-none focus:border-indigo-400/70">
                         </div>
 
-                        <div class="grid gap-3 sm:grid-cols-2" x-show="driver === 'waha' || driver === 'evolution'">
-                            <div>
-                                <label class="mb-1 block text-xs font-medium text-zinc-300">Session Name</label>
-                                <input type="text" name="session_name" value="default" class="w-full rounded-xl border border-white/[0.09] bg-[#07080d] px-3 py-2 font-mono text-xs text-zinc-100">
-                            </div>
-                            <div>
-                                <label class="mb-1 block text-xs font-medium text-zinc-300">API Key (opsional)</label>
-                                <input type="password" name="api_token" placeholder="Gateway API Key" class="w-full rounded-xl border border-white/[0.09] bg-[#07080d] px-3 py-2 font-mono text-xs text-zinc-100">
-                            </div>
+                        <div x-show="driver === 'waha' || driver === 'evolution'">
+                            <label class="mb-1 block text-xs font-medium text-zinc-300">Session Name</label>
+                            <input type="text" name="session_name" value="default" :disabled="gatewayMode !== 'custom'" class="w-full rounded-xl border border-white/[0.09] bg-[#07080d] px-3 py-2 font-mono text-xs text-zinc-100">
                         </div>
 
-                        <div x-show="driver !== 'waha' && driver !== 'evolution'">
-                            <label class="mb-1 block text-xs font-medium text-zinc-300">API Token / Secret</label>
-                            <input type="password" name="api_token" placeholder="Token Fonnte / Wablas / Bearer..." class="w-full rounded-xl border border-white/[0.09] bg-[#07080d] px-3.5 py-2 font-mono text-xs text-zinc-100">
+                        <div>
+                            <label class="mb-1 block text-xs font-medium text-zinc-300" x-text="(driver === 'waha' || driver === 'evolution') ? 'API Key (opsional)' : 'API Token / Secret'"></label>
+                            <input type="password" name="api_token" :disabled="gatewayMode !== 'custom'" placeholder="Gateway API Key / Token Fonnte / Wablas..." class="w-full rounded-xl border border-white/[0.09] bg-[#07080d] px-3.5 py-2 font-mono text-xs text-zinc-100">
                         </div>
                     </div>
 
