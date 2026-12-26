@@ -173,6 +173,7 @@ Route::middleware(['auth', 'workspace.active'])->group(function (): void {
         Route::post('/maintenance', [AdminController::class, 'updateMaintenance'])->name('maintenance.update');
         Route::post('/announcement', [AdminController::class, 'updateAnnouncement'])->name('announcement.update');
         Route::post('/whatsapp-gateway', [AdminController::class, 'updateSystemWhatsAppGateway'])->name('whatsapp-gateway.update');
+        Route::post('/whatsapp-gateway/start', [AdminController::class, 'startLocalWhatsAppGateway'])->name('whatsapp-gateway.start');
         Route::post('/billing-contact', [AdminController::class, 'updateBillingContact'])->name('billing-contact.update');
         Route::patch('/users/{user}/role', [AdminController::class, 'updateUserRole'])->name('users.role');
         Route::patch('/users/{user}/workspace-limit', [AdminController::class, 'updateWorkspaceLimit'])->name('users.workspace-limit');

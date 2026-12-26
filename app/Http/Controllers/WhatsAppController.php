@@ -41,12 +41,14 @@ class WhatsAppController extends Controller
             (string) ($systemGateway['driver'] ?? 'waha'),
             (string) ($systemGateway['api_token'] ?? ''),
         );
+        $diagnostics = $this->whatsApp->environmentDiagnostics();
 
         return view('whatsapp.index', [
             'ready' => $ready,
             'connections' => $connections,
             'systemGateway' => $systemGateway,
             'systemHealth' => $systemHealth,
+            'diagnostics' => $diagnostics,
         ]);
     }
 

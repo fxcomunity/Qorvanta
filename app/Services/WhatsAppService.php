@@ -102,6 +102,105 @@ class WhatsAppService
     }
 
     /**
+     * Inspect local container Node.js availability, wa-gateway dependencies, and startup log.
+     *
+     * @return array{node_available: bool, node_version: ?string, deps_installed: bool, log_tail: string}
+     */
+    public function environmentDiagnostics(): array
+    {
+        $nodeVersion = $this->detectNodeVersion();
+        $depsInstalled = is_dir(base_path('wa-gateway/node_modules/@whiskeysockets/baileys'));
+        $logPath = storage_path('logs/wa-gateway.log');
+        $logTail = '';
+
+        if (is_file($logPath) && is_readable($logPath)) {
+            $lines = @file($logPath, FILE_IGNORE_NEW_LINES) ?: [];
+            $logTail = implode("\n", array_slice($lines, -12));
+        }
+
+        return [
+            'node_available' => $nodeVersion !== null,
+            'node_version' => $nodeVersion,
+            'deps_installed' => $depsInstalled,
+            'log_tail' => $logTail,
+        ];
+    }
+
+    /**
+     * Attempt to launch the local wa-gateway Node.js process on loopback 127.0.0.1:3001.
+     *
+     * @return array{ok: bool, message: string}
+     */
+    public function startLocalGateway(): array
+    {
+        $diag = $this->environmentDiagnostics();
+
+        if (! $diag['node_available']) {
+            return [
+                'ok' => false,
+                'message' => 'Runtime Node.js tidak tersedia di container PHP KiosPanel ini. Jalankan folder wa-gateway/ di panel Node.js terpisah atau pakai gateway eksternal (WAHA / Evolution / Fonnte / Wablas).',
+            ];
+        }
+
+        if (! $diag['deps_installed']) {
+            return [
+                'ok' => false,
+                'message' => 'Dependency wa-gateway/node_modules belum terpasang. Jalankan startup command atau `cd wa-gateway && npm install --omit=dev`.',
+            ];
+        }
+
+        $health = $this->checkGatewayHealth('http://127.0.0.1:3001', 'waha');
+        if ($health['reachable']) {
+            return [
+                'ok' => true,
+                'message' => 'wa-gateway lokal sudah berjalan di http://127.0.0.1:3001.',
+            ];
+        }
+
+        $gatewayDir = base_path('wa-gateway');
+        $logPath = storage_path('logs/wa-gateway.log');
+        @mkdir(dirname($logPath), 0775, true);
+
+        try {
+            if (DIRECTORY_SEPARATOR === '\\') {
+                $cmd = 'start /B cmd /c "cd /d '.escapeshellarg($gatewayDir).' && set WA_GATEWAY_HOST=127.0.0.1 && set WA_GATEWAY_PORT=3001 && node server.js > '.escapeshellarg($logPath).' 2>&1"';
+                @pclose(@popen($cmd, 'r'));
+            } else {
+                $cmd = 'cd '.escapeshellarg($gatewayDir).' && WA_GATEWAY_HOST=127.0.0.1 WA_GATEWAY_PORT=3001 nohup node server.js > '.escapeshellarg($logPath).' 2>&1 < /dev/null &';
+                @exec($cmd);
+            }
+
+            usleep(1200000);
+            $after = $this->checkGatewayHealth('http://127.0.0.1:3001', 'waha');
+
+            return [
+                'ok' => $after['reachable'],
+                'message' => $after['reachable']
+                    ? 'wa-gateway lokal berhasil dijalankan di http://127.0.0.1:3001 (loopback 1 port).'
+                    : 'Proses wa-gateway dimulai, tunggu beberapa detik lalu refresh atau cek storage/logs/wa-gateway.log.',
+            ];
+        } catch (Throwable $e) {
+            return ['ok' => false, 'message' => 'Gagal memulai wa-gateway: '.$e->getMessage()];
+        }
+    }
+
+    private function detectNodeVersion(): ?string
+    {
+        if (! function_exists('exec')) {
+            return null;
+        }
+
+        $output = [];
+        $code = 1;
+        @exec('node -v 2>&1', $output, $code);
+        if ($code === 0 && ! empty($output[0]) && str_starts_with(trim($output[0]), 'v')) {
+            return trim($output[0]);
+        }
+
+        return null;
+    }
+
+    /**
      * Normalize Indonesian/international phone number to digits (e.g. 0812... -> 62812...).
      */
     public function normalizePhone(string $raw): string

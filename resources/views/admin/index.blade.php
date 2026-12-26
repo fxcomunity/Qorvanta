@@ -134,15 +134,39 @@
                         <input type="checkbox" name="enabled" value="1" @checked($controls['whatsapp_system_gateway']['enabled']) class="rounded border-white/20 bg-[#07080d]">
                         <span>Aktifkan Gateway Sistem untuk User</span>
                     </label>
-                    <div class="rounded-xl border border-white/[0.07] bg-[#07080d]/70 p-2.5 font-mono text-[10px] text-zinc-400">
-                        Startup command built-in gateway: <span class="text-cyan-300">(cd wa-gateway && npm install && node server.js &)</span>
+                    <div class="rounded-xl border border-white/[0.07] bg-[#07080d]/70 p-3 text-[11px] space-y-1.5">
+                        <div class="flex flex-wrap items-center gap-3">
+                            <span>Node.js: <strong class="{{ ($waDiagnostics['node_available'] ?? false) ? 'text-emerald-300' : 'text-rose-300' }}">{{ ($waDiagnostics['node_available'] ?? false) ? $waDiagnostics['node_version'] : 'Tidak Terpasang di Container PHP' }}</strong></span>
+                            <span>Baileys Deps: <strong class="{{ ($waDiagnostics['deps_installed'] ?? false) ? 'text-emerald-300' : 'text-amber-300' }}">{{ ($waDiagnostics['deps_installed'] ?? false) ? 'Ready' : 'Belum di-install' }}</strong></span>
+                        </div>
+                        @if (!($waDiagnostics['node_available'] ?? false))
+                            <p class="text-amber-200">
+                                Panel PHP KiosPanel ini hanya menyediakan PHP (1 port) tanpa Node.js, sehingga <code>http://127.0.0.1:3001</code> tidak bisa berjalan di container ini. Jalankan folder <code>wa-gateway/</code> di panel Node.js terpisah/VPS atau isi URL Fonnte/Wablas/WAHA di kolom Gateway URL di atas.
+                            </p>
+                        @else
+                            <p class="font-mono text-[10px] text-zinc-400">
+                                Startup 1-baris KiosPanel: <span class="text-cyan-300">bash start-kiospanel.sh</span>
+                            </p>
+                        @endif
+                        @if (!empty($waDiagnostics['log_tail']))
+                            <pre class="max-h-24 overflow-auto rounded-lg bg-black/40 p-2 font-mono text-[10px] text-zinc-300">{{ $waDiagnostics['log_tail'] }}</pre>
+                        @endif
                     </div>
-                    <div>
+                    <div class="flex flex-wrap items-center gap-2">
                         <button type="submit" class="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500">
                             Simpan Gateway Sistem
                         </button>
                     </div>
                 </form>
+
+                @if ($waDiagnostics['node_available'] ?? false)
+                    <form method="POST" action="{{ route('admin.whatsapp-gateway.start') }}" class="mt-2">
+                        @csrf
+                        <button type="submit" class="rounded-xl border border-cyan-400/30 bg-cyan-500/15 px-4 py-2 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25">
+                            Jalankan / Cek wa-gateway Lokal (127.0.0.1:3001)
+                        </button>
+                    </form>
+                @endif
             </div>
 
             <div class="rounded-2xl border border-white/[0.08] bg-[#0d1017]/80 p-6">

@@ -1,18 +1,21 @@
-const express = require('express');
-const fs = require('fs');
-const path = require('path');
-const pino = require('pino');
-const QRCode = require('qrcode');
-const {
-    default: makeWASocket,
+import express from 'express';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import pino from 'pino';
+import QRCode from 'qrcode';
+import makeWASocket, {
     Browsers,
     DisconnectReason,
     fetchLatestBaileysVersion,
     useMultiFileAuthState,
-} = require('@whiskeysockets/baileys');
+} from '@whiskeysockets/baileys';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.WA_GATEWAY_PORT || process.env.PORT || 3001);
-const HOST = process.env.WA_GATEWAY_HOST || '0.0.0.0';
+const HOST = process.env.WA_GATEWAY_HOST || '127.0.0.1';
 const API_KEY = (process.env.HERMES_WA_API_KEY || '').trim();
 const SESSIONS_ROOT = path.join(__dirname, 'sessions');
 
@@ -161,7 +164,6 @@ async function startSession(rawName, forceFresh = false) {
 
                 if (connection === 'close') {
                     const statusCode = lastDisconnect?.error?.output?.statusCode;
-                    const errMsg = lastDisconnect?.error?.message || 'Connection closed';
                     const loggedOut = statusCode === DisconnectReason.loggedOut || statusCode === 401;
 
                     if (loggedOut) {
@@ -244,7 +246,6 @@ app.get('/api/:session/auth/qr', async (req, res) => {
         const name = sanitizeSessionName(req.params.session);
         const sess = await startSession(name);
 
-        // Wait up to 12 seconds for WhatsApp Web to emit QR or become WORKING.
         for (let i = 0; i < 48; i++) {
             if (sess.status === 'WORKING' || sess.qrDataUri) {
                 break;
@@ -298,7 +299,6 @@ app.post('/api/:session/auth/request-code', async (req, res) => {
             return res.status(422).json({ ok: false, error: 'Nomor WhatsApp tidak valid.' });
         }
 
-        // Fresh socket without existing creds ensures clean pairing code handshake.
         const sessionDir = path.join(SESSIONS_ROOT, name);
         if (!sessions.has(name) || sessions.get(name)?.status !== 'WORKING') {
             try { fs.rmSync(sessionDir, { recursive: true, force: true }); } catch {}
@@ -309,7 +309,6 @@ app.post('/api/:session/auth/request-code', async (req, res) => {
             return res.json({ ok: true, status: 'WORKING', code: '', message: 'Sudah terhubung.' });
         }
 
-        // Wait briefly for socket handshake / QR emission before requesting pairing code.
         for (let i = 0; i < 24; i++) {
             if (sess.sock && (sess.status === 'SCAN_QR_CODE' || i >= 8)) {
                 break;
@@ -343,7 +342,6 @@ app.post('/api/sendText', async (req, res) => {
 
         let sess = sessions.get(name);
         if (!sess || sess.status !== 'WORKING') {
-            // Try restoring saved session from disk if available
             const sessionDir = path.join(SESSIONS_ROOT, name);
             if (fs.existsSync(path.join(sessionDir, 'creds.json'))) {
                 sess = await startSession(name);
@@ -380,7 +378,6 @@ app.post('/api/:session/logout', async (req, res) => {
     res.json({ ok: true, name, status: 'STOPPED' });
 });
 
-// Auto-restore saved sessions on startup
 for (const entry of fs.readdirSync(SESSIONS_ROOT, { withFileTypes: true })) {
     if (entry.isDirectory() && fs.existsSync(path.join(SESSIONS_ROOT, entry.name, 'creds.json'))) {
         startSession(entry.name).catch(() => {});

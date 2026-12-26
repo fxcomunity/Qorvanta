@@ -34,17 +34,22 @@
                             </label>
                         </div>
 
-                        <div x-show="gatewayMode === 'system'" class="mt-2 rounded-xl border border-white/[0.07] bg-[#07080d]/70 p-2.5 text-[11px]">
+                        <div x-show="gatewayMode === 'system'" class="mt-2 rounded-xl border border-white/[0.07] bg-[#07080d]/70 p-2.5 text-[11px] space-y-1">
                             @if ($systemHealth['reachable'] ?? false)
                                 <p class="text-emerald-300">
                                     Gateway Sistem siap ({{ strtoupper($systemGateway['driver'] ?? 'waha') }}). QR Code akan terhubung langsung ke WhatsApp > Perangkat Tertaut.
+                                </p>
+                            @elseif (!($diagnostics['node_available'] ?? false))
+                                <p class="font-semibold text-amber-300">Container PHP KiosPanel ini hanya memiliki PHP (1 port) tanpa Node.js.</p>
+                                <p class="text-zinc-400">
+                                    <code>127.0.0.1:3001</code> membutuhkan runtime Node.js. Gunakan tab <strong>"Punya Sendiri"</strong> (pakai <strong>Fonnte / Wablas / WAHA / Evolution</strong>) atau minta Admin mengisi URL gateway Node/WAHA eksternal di <a href="{{ route('admin.index') }}" class="underline text-cyan-300">Admin Panel</a>.
                                 </p>
                             @else
                                 <p class="text-amber-300">
                                     {{ $systemHealth['message'] ?? 'Gateway sistem belum aktif.' }}
                                 </p>
-                                <p class="mt-1 font-mono text-[10px] text-zinc-400">
-                                    Jalankan server <code>wa-gateway</code> (port 3001) di KiosPanel atau atur URL WAHA/Evolution di <a href="{{ route('admin.index') }}" class="underline text-cyan-300">Admin Panel</a>.
+                                <p class="font-mono text-[10px] text-zinc-400">
+                                    Node.js {{ $diagnostics['node_version'] ?? '' }} terdeteksi! Jalankan dengan <code>bash start-kiospanel.sh</code> atau klik tombol start di <a href="{{ route('admin.index') }}" class="underline text-cyan-300">Admin Panel</a>.
                                 </p>
                             @endif
                         </div>
@@ -231,11 +236,11 @@
 
     <script>
         function whatsappForm() {
-            const hasSystem = @json(!empty($systemGateway['gateway_url']));
+            const systemReachable = @json((bool) ($systemHealth['reachable'] ?? false));
             return {
-                gatewayMode: hasSystem ? 'system' : 'custom',
+                gatewayMode: systemReachable ? 'system' : 'custom',
                 driver: 'waha',
-                gatewayUrl: '',
+                gatewayUrl: 'http://127.0.0.1:3001',
                 applyDriverDefaults() {
                     if (this.driver === 'fonnte') {
                         this.gatewayUrl = 'https://api.fonnte.com/send';

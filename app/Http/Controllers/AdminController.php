@@ -75,6 +75,7 @@ class AdminController extends Controller
             (string) ($sysWa['driver'] ?? 'waha'),
             (string) ($sysWa['api_token'] ?? ''),
         );
+        $waDiagnostics = $this->whatsApp->environmentDiagnostics();
 
         return view('admin.index', [
             'actor' => $actor,
@@ -85,6 +86,7 @@ class AdminController extends Controller
             'hasPendingSchema' => in_array(false, $schemaChecks, true),
             'controls' => $controls,
             'waGatewayHealth' => $waGatewayHealth,
+            'waDiagnostics' => $waDiagnostics,
             'system' => $this->statsService->systemStatus(),
             'platformStats' => [
                 'users' => $users->count(),
@@ -268,6 +270,17 @@ class AdminController extends Controller
         return redirect()
             ->route('admin.index')
             ->with('status', 'System WhatsApp Gateway settings saved.');
+    }
+
+    public function startLocalWhatsAppGateway(): RedirectResponse
+    {
+        $res = $this->whatsApp->startLocalGateway();
+
+        if (! $res['ok']) {
+            return redirect()->route('admin.index')->withErrors(['whatsapp_gateway' => $res['message']]);
+        }
+
+        return redirect()->route('admin.index')->with('status', $res['message']);
     }
 
     public function updateBillingContact(Request $request): RedirectResponse
