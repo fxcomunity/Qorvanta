@@ -898,4 +898,107 @@ class HermesAgentPlatformTest extends TestCase
             ->assertSee('<urlset', false)
             ->assertSee($appUrl.'/login', false);
     }
+
+    public function test_user_to_user_email_inbox_detection_and_realtime_polling(): void
+    {
+        $userA = User::factory()->create(['name' => 'Alice', 'email' => 'alice@example.com']);
+        $userB = User::factory()->create(['name' => 'Bob', 'email' => 'bob@example.com']);
+
+        $this->actingAs($userA)->get(route('dashboard'))->assertOk();
+        $this->actingAs($userB)->get(route('dashboard'))->assertOk();
+
+        // Alice sends an email directly to Bob's Hermes email address without needing SMTP.
+        $this->actingAs($userA)
+            ->post(route('emails.send'), [
+                'to_email' => 'bob@example.com',
+                'subject' => 'Halo Bob!',
+                'body' => 'Ini pesan langsung dari Alice ke Inbox Bob.',
+            ])
+            ->assertRedirect();
+
+        // Bob polls his live inbox and sees Alice's message as inbound.
+        $this->actingAs($userB)
+            ->getJson(route('emails.poll'))
+            ->assertOk()
+            ->assertJsonPath('ready', true)
+            ->assertJsonPath('inbound_count', 1)
+            ->assertJsonFragment([
+                'direction' => 'inbound',
+                'from_email' => 'alice@example.com',
+                'subject' => 'Halo Bob!',
+                'body' => 'Ini pesan langsung dari Alice ke Inbox Bob.',
+            ]);
+
+        // Bob also received a live notification alert.
+        $this->assertDatabaseHas('agent_notifications', [
+            'user_id' => $userB->id,
+            'title' => 'Email masuk dari Alice',
+        ]);
+    }
+
+    public function test_drive_backup_includes_api_keys_and_chat_sessions_and_restores_them(): void
+    {
+        $user = User::factory()->create(['email' => 'owner-backup@example.com']);
+        $this->actingAs($user)->get(route('dashboard'))->assertOk();
+        $workspace = Workspace::where('owner_id', $user->id)->firstOrFail();
+
+        $conv = Conversation::create([
+            'workspace_id' => $workspace->id,
+            'user_id' => $user->id,
+            'title' => 'Sesi Penting',
+            'model' => 'gpt-4o-mini',
+        ]);
+
+        \App\Models\Message::create([
+            'conversation_id' => $conv->id,
+            'workspace_id' => $workspace->id,
+            'user_id' => $user->id,
+            'role' => 'user',
+            'content' => 'Catatan penting saya',
+        ]);
+
+        \App\Models\Memory::create([
+            'workspace_id' => $workspace->id,
+            'user_id' => $user->id,
+            'category' => 'preference',
+            'title' => 'Bahasa',
+            'content' => 'Selalu jawab dalam Bahasa Indonesia.',
+            'source' => 'manual',
+        ]);
+
+        $clientKeys = ['1' => 'sk-personal-vault-backup-999'];
+
+        $this->actingAs($user)
+            ->post(route('backups.store'), [
+                'destination' => 'local',
+                'include_api_keys' => '1',
+                'client_api_keys_json' => json_encode($clientKeys),
+            ])
+            ->assertRedirect();
+
+        $backup = \App\Models\DriveBackup::latest('id')->firstOrFail();
+
+        // Remove conversation & memory, then restore from the backup.
+        $conv->delete();
+        \App\Models\Memory::where('workspace_id', $workspace->id)->delete();
+        $this->assertSame(0, Conversation::where('workspace_id', $workspace->id)->count());
+
+        $this->actingAs($user)
+            ->post(route('backups.restore', $backup))
+            ->assertRedirect()
+            ->assertSessionHas('restored_client_api_keys', $clientKeys);
+
+        $this->assertDatabaseHas('conversations', [
+            'workspace_id' => $workspace->id,
+            'title' => 'Sesi Penting',
+        ]);
+        $this->assertDatabaseHas('messages', [
+            'workspace_id' => $workspace->id,
+            'content' => 'Catatan penting saya',
+        ]);
+        $this->assertDatabaseHas('memories', [
+            'workspace_id' => $workspace->id,
+            'content' => 'Selalu jawab dalam Bahasa Indonesia.',
+        ]);
+    }
 }

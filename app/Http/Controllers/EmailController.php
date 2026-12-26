@@ -6,8 +6,10 @@ use App\AI\Providers\AIProviderFactory;
 use App\Models\EmailAccount;
 use App\Models\EmailMessage;
 use App\Models\ModelProvider;
+use App\Models\User;
 use App\Models\Workspace;
 use App\Services\EmailService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Schema;
@@ -33,7 +35,7 @@ class EmailController extends Controller
             : collect();
 
         $messages = $ready
-            ? EmailMessage::query()->where('workspace_id', $workspace->id)->latest('id')->limit(30)->get()
+            ? EmailMessage::query()->where('workspace_id', $workspace->id)->latest('id')->limit(40)->get()
             : collect();
 
         $providers = ModelProvider::query()
@@ -42,11 +44,52 @@ class EmailController extends Controller
             ->orderByDesc('is_default')
             ->get();
 
+        $hermesUsers = User::query()
+            ->where('is_active', true)
+            ->where('id', '!=', $request->user()->id)
+            ->orderBy('name')
+            ->limit(25)
+            ->get(['id', 'name', 'email']);
+
         return view('emails.index', [
             'ready' => $ready,
             'accounts' => $accounts,
             'messages' => $messages,
             'providers' => $providers,
+            'hermesUsers' => $hermesUsers,
+        ]);
+    }
+
+    public function poll(Request $request): JsonResponse
+    {
+        /** @var Workspace $workspace */
+        $workspace = $request->attributes->get('workspace');
+
+        if (! Schema::hasTable('email_messages')) {
+            return response()->json(['ready' => false, 'messages' => [], 'inbound_count' => 0]);
+        }
+
+        $messages = EmailMessage::query()
+            ->where('workspace_id', $workspace->id)
+            ->latest('id')
+            ->limit(40)
+            ->get();
+
+        return response()->json([
+            'ready' => true,
+            'inbound_count' => $messages->where('direction', 'inbound')->count(),
+            'messages' => $messages->map(fn (EmailMessage $m): array => [
+                'id' => $m->id,
+                'direction' => $m->direction,
+                'from_email' => $m->from_email,
+                'to_email' => $m->to_email,
+                'subject' => $m->subject,
+                'body' => $m->body,
+                'in_reply_to' => $m->in_reply_to,
+                'status' => $m->status,
+                'error_message' => $m->error_message,
+                'created_at_human' => $m->created_at?->diffForHumans(),
+            ])->values(),
         ]);
     }
 
@@ -155,6 +198,7 @@ class EmailController extends Controller
             body: $body,
             account: $account,
             inReplyTo: $validated['in_reply_to'] ?? null,
+            sender: $request->user(),
         );
 
         if ($record->status === 'failed') {

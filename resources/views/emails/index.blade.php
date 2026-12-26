@@ -1,42 +1,46 @@
-<x-app-layout title="Email Automation" header="Hermes Email &amp; AI Reply">
-    <div class="space-y-6" x-data="{
-        draftWithAi: false,
-        providerId: '{{ $providers->first()?->id ?? '' }}',
-        clientKey: '',
-        toEmail: @js(old('to_email', '')),
-        subject: @js(old('subject', '')),
-        inReplyTo: @js(old('in_reply_to', '')),
-        body: @js(old('body', '')),
-        init() {
-            this.syncKey();
-        },
-        syncKey() {
-            if (this.providerId && window.HermesVault) {
-                this.clientKey = window.HermesVault.getApiKey(this.providerId) || '';
-            }
-        },
-        prepareReply(email, subj, msgId, originalBody) {
-            this.toEmail = email;
-            this.subject = subj && subj.toLowerCase().startsWith('re:') ? subj : ('Re: ' + (subj || ''));
-            this.inReplyTo = msgId || '';
-            this.draftWithAi = true;
-            this.body = 'Balas email ini dengan sopan dan profesional.\n\nKonteks email sebelumnya:\n' + (originalBody || '').slice(0, 600);
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-        }
-    }">
+<x-app-layout title="Email &amp; Inbox" header="Hermes Email Inbox &amp; AI Reply">
+    @php
+        $messagesJson = $messages->map(fn ($m) => [
+            'id' => $m->id,
+            'direction' => $m->direction,
+            'from_email' => $m->from_email,
+            'to_email' => $m->to_email,
+            'subject' => $m->subject,
+            'body' => $m->body,
+            'in_reply_to' => $m->in_reply_to,
+            'status' => $m->status,
+            'error_message' => $m->error_message,
+            'created_at_human' => $m->created_at?->diffForHumans(),
+        ])->values();
+    @endphp
+
+    <div class="space-y-6" x-data="hermesEmailConsole()">
         @if (! $ready)
             <div class="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs text-amber-200">
                 Tabel <code>email_accounts</code> / <code>email_messages</code> belum ada di PostgreSQL. Silakan klik <strong>Run Pending Migrations</strong> di <a href="{{ route('admin.index') }}" class="underline font-semibold">Admin Panel</a>.
             </div>
         @endif
 
+        <!-- User Email Identity Banner -->
+        <div class="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/[0.08] bg-[#0d1017]/90 px-5 py-3.5 text-xs">
+            <div>
+                <span class="text-zinc-400">Alamat Email Hermes Anda:</span>
+                <strong class="ml-1.5 font-mono text-cyan-300">{{ auth()->user()->email }}</strong>
+                <span class="ml-2 text-[11px] text-zinc-500">(Pesan dari user lain ke email ini atau akun SMTP Anda otomatis masuk ke Inbox di bawah secara real-time)</span>
+            </div>
+            <div class="flex items-center gap-2 text-[11px] text-emerald-300">
+                <span class="h-2 w-2 animate-pulse rounded-full bg-emerald-400"></span>
+                <span>Live Inbox Poll (5s)</span>
+            </div>
+        </div>
+
         <div class="grid gap-6 lg:grid-cols-12">
             <!-- SMTP + IMAP Account Setup -->
             <div class="space-y-6 lg:col-span-5">
                 <div class="rounded-2xl border border-white/[0.08] bg-[#0d1017]/90 p-5">
-                    <h2 class="text-sm font-semibold text-white">Hubungkan Akun Email (SMTP &amp; IMAP)</h2>
+                    <h2 class="text-sm font-semibold text-white">Akun Email Pribadi (SMTP &amp; IMAP)</h2>
                     <p class="mt-1 text-xs text-zinc-400">
-                        Dipakai untuk tarik inbox IMAP, kirim/balas email AI di sini, dan tool agent <code>send_email</code>.
+                        Opsional jika ingin kirim/tarik ke email luar (Gmail/cPanel). Untuk kirim antar sesama user Hermes cukup langsung pakai email akun masing-masing!
                     </p>
 
                     <form method="POST" action="{{ route('emails.accounts.store') }}" class="mt-4 space-y-3">
@@ -54,7 +58,7 @@
 
                         <div>
                             <label class="mb-1 block text-xs text-zinc-300">Alamat Email</label>
-                            <input type="email" name="from_email" required placeholder="kamu@domain.com" class="w-full rounded-xl border border-white/[0.09] bg-[#07080d] px-3 py-2 text-xs text-white outline-none focus:border-indigo-400">
+                            <input type="email" name="from_email" required placeholder="{{ auth()->user()->email }}" class="w-full rounded-xl border border-white/[0.09] bg-[#07080d] px-3 py-2 text-xs text-white outline-none focus:border-indigo-400">
                         </div>
 
                         <div class="grid gap-3 sm:grid-cols-3">
@@ -70,7 +74,7 @@
 
                         <div class="grid gap-3 sm:grid-cols-3">
                             <div class="sm:col-span-2">
-                                <label class="mb-1 block text-xs text-zinc-300">IMAP Host (Opsional utk tarik inbox)</label>
+                                <label class="mb-1 block text-xs text-zinc-300">IMAP Host (Tarik Inbox Eksternal)</label>
                                 <input type="text" name="imap_host" placeholder="imap.gmail.com" class="w-full rounded-xl border border-white/[0.09] bg-[#07080d] px-3 py-2 font-mono text-xs text-white outline-none focus:border-indigo-400">
                             </div>
                             <div>
@@ -89,7 +93,7 @@
                                 </select>
                             </div>
                             <div>
-                                <label class="mb-1 block text-xs text-zinc-300">App Password / Email Pass</label>
+                                <label class="mb-1 block text-xs text-zinc-300">App Password / SMTP Pass</label>
                                 <input type="password" name="password" required placeholder="App Password" class="w-full rounded-xl border border-white/[0.09] bg-[#07080d] px-3 py-2 font-mono text-xs text-white outline-none focus:border-indigo-400">
                             </div>
                         </div>
@@ -106,7 +110,7 @@
                                 <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-white/[0.02] px-3 py-2.5 text-xs">
                                     <div class="min-w-0">
                                         <p class="truncate font-semibold text-white">{{ $acc->label }} &bull; {{ $acc->from_email }}</p>
-                                        <p class="truncate font-mono text-[11px] text-zinc-500">{{ $acc->smtp_host }}:{{ $acc->smtp_port }} ({{ strtoupper($acc->smtp_encryption) }})</p>
+                                        <p class="truncate font-mono text-[11px] text-zinc-500">{{ $acc->smtp_host }}:{{ $acc->smtp_port }}</p>
                                     </div>
                                     <div class="flex items-center gap-1.5">
                                         @if ($acc->imap_host)
@@ -128,10 +132,10 @@
                 </div>
             </div>
 
-            <!-- Compose / AI Reply Email + Inbox & Outbox -->
+            <!-- Compose / AI Reply Email + Live Inbox & Sent -->
             <div class="space-y-6 lg:col-span-7">
                 <div class="rounded-2xl border border-white/[0.08] bg-[#0d1017]/90 p-5">
-                    <h2 class="text-sm font-semibold text-white">Kirim / Balas Email (Manual atau Bantuan AI)</h2>
+                    <h2 class="text-sm font-semibold text-white">Kirim / Balas Email ke User atau Eksternal</h2>
                     <form method="POST" action="{{ route('emails.send') }}" class="mt-4 space-y-3">
                         @csrf
                         <input type="hidden" name="client_api_key" :value="clientKey">
@@ -143,30 +147,35 @@
                                     @forelse ($accounts as $acc)
                                         <option value="{{ $acc->id }}">{{ $acc->label }} ({{ $acc->from_email }})</option>
                                     @empty
-                                        <option value="">System Default Mailer</option>
+                                        <option value="">Akun Hermes Saya ({{ auth()->user()->email }})</option>
                                     @endforelse
                                 </select>
                             </div>
                             <div>
-                                <label class="mb-1 block text-xs text-zinc-300">Kepada (Email Tujuan)</label>
-                                <input type="email" name="to_email" x-model="toEmail" required placeholder="client@company.com" class="w-full rounded-xl border border-white/[0.09] bg-[#07080d] px-3 py-2 text-xs text-white outline-none focus:border-indigo-400">
+                                <label class="mb-1 block text-xs text-zinc-300">Kepada (Email User / Eksternal)</label>
+                                <input type="email" name="to_email" x-model="toEmail" list="hermes-users-emails" required placeholder="email@tujuan.com" class="w-full rounded-xl border border-white/[0.09] bg-[#07080d] px-3 py-2 text-xs text-white outline-none focus:border-indigo-400">
+                                <datalist id="hermes-users-emails">
+                                    @foreach ($hermesUsers as $hu)
+                                        <option value="{{ $hu->email }}">{{ $hu->name }} (User Hermes)</option>
+                                    @endforeach
+                                </datalist>
                             </div>
                         </div>
 
                         <div class="grid gap-3 sm:grid-cols-2">
                             <div>
                                 <label class="mb-1 block text-xs text-zinc-300">Subjek</label>
-                                <input type="text" name="subject" x-model="subject" required placeholder="Re: Update Proyek" class="w-full rounded-xl border border-white/[0.09] bg-[#07080d] px-3 py-2 text-xs text-white outline-none focus:border-indigo-400">
+                                <input type="text" name="subject" x-model="subject" required placeholder="Re: Halo / Update Proyek" class="w-full rounded-xl border border-white/[0.09] bg-[#07080d] px-3 py-2 text-xs text-white outline-none focus:border-indigo-400">
                             </div>
                             <div>
-                                <label class="mb-1 block text-xs text-zinc-300">In-Reply-To Message-ID (Opsional)</label>
-                                <input type="text" name="in_reply_to" x-model="inReplyTo" placeholder="<msg-id@domain.com>" class="w-full rounded-xl border border-white/[0.09] bg-[#07080d] px-3 py-2 font-mono text-xs text-white outline-none focus:border-indigo-400">
+                                <label class="mb-1 block text-xs text-zinc-300">Thread / In-Reply-To</label>
+                                <input type="text" name="in_reply_to" x-model="inReplyTo" placeholder="Otomatis terisi saat klik Balas" class="w-full rounded-xl border border-white/[0.09] bg-[#07080d] px-3 py-2 font-mono text-xs text-white outline-none focus:border-indigo-400">
                             </div>
                         </div>
 
                         <div>
-                            <label class="mb-1 block text-xs text-zinc-300">Isi Email / Poin Instruksi Balasan</label>
-                            <textarea name="body" x-model="body" rows="5" required placeholder="Tulis isi email, atau tulis poin singkat lalu centang 'Susun Balasan dengan AI'..." class="w-full rounded-xl border border-white/[0.09] bg-[#07080d] px-3.5 py-2.5 text-xs text-white outline-none focus:border-indigo-400"></textarea>
+                            <label class="mb-1 block text-xs text-zinc-300">Isi Pesan / Poin Instruksi Balasan AI</label>
+                            <textarea name="body" x-model="body" rows="4" required placeholder="Tulis pesan email ke user tujuan..." class="w-full rounded-xl border border-white/[0.09] bg-[#07080d] px-3.5 py-2.5 text-xs text-white outline-none focus:border-indigo-400"></textarea>
                         </div>
 
                         <div class="rounded-xl border border-indigo-400/20 bg-indigo-500/[0.06] p-3 space-y-2">
@@ -192,29 +201,40 @@
                     </form>
                 </div>
 
-                <!-- Inbox & Sent History -->
+                <!-- Inbox & Sent History with Filter Tabs -->
                 <div class="rounded-2xl border border-white/[0.08] bg-[#0d1017]/90 p-5">
-                    <h2 class="text-sm font-semibold text-white">Inbox &amp; Riwayat Email Terkirim</h2>
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <h2 class="text-sm font-semibold text-white">Inbox &amp; Riwayat Email</h2>
+                        <div class="flex items-center gap-1.5 text-[11px]">
+                            <button type="button" @click="filter = 'all'" class="rounded-lg px-2.5 py-1 font-medium" :class="filter === 'all' ? 'bg-indigo-600 text-white' : 'bg-white/[0.05] text-zinc-400'">Semua</button>
+                            <button type="button" @click="filter = 'inbound'" class="rounded-lg px-2.5 py-1 font-medium" :class="filter === 'inbound' ? 'bg-cyan-600 text-white' : 'bg-white/[0.05] text-zinc-400'">
+                                Inbox (<span x-text="messages.filter(m => m.direction === 'inbound').length"></span>)
+                            </button>
+                            <button type="button" @click="filter = 'outbound'" class="rounded-lg px-2.5 py-1 font-medium" :class="filter === 'outbound' ? 'bg-zinc-700 text-white' : 'bg-white/[0.05] text-zinc-400'">Terkirim</button>
+                        </div>
+                    </div>
+
                     <div class="mt-3 space-y-2.5">
-                        @forelse ($messages as $m)
-                            @php
-                                $replyEmail = $m->direction === 'inbound' ? $m->from_email : $m->to_email;
-                            @endphp
+                        <template x-for="m in filteredMessages()" :key="m.id">
                             <div class="rounded-xl border border-white/[0.07] bg-white/[0.02] p-3 text-xs">
                                 <div class="flex flex-wrap items-center justify-between gap-2">
                                     <div class="flex items-center gap-2 min-w-0">
-                                        <span class="rounded px-1.5 py-0.5 text-[10px] font-semibold {{ $m->direction === 'inbound' ? 'bg-cyan-500/20 text-cyan-300' : 'bg-indigo-500/20 text-indigo-300' }}">
-                                            {{ strtoupper($m->direction) }}
-                                        </span>
-                                        <span class="truncate font-semibold text-white">{{ $m->subject }}</span>
+                                        <span
+                                            class="rounded px-1.5 py-0.5 text-[10px] font-semibold"
+                                            :class="m.direction === 'inbound' ? 'bg-cyan-500/20 text-cyan-300' : 'bg-indigo-500/20 text-indigo-300'"
+                                            x-text="m.direction === 'inbound' ? 'INBOX' : 'TERKIRIM'"
+                                        ></span>
+                                        <span class="truncate font-semibold text-white" x-text="m.subject"></span>
                                     </div>
                                     <div class="flex items-center gap-2">
-                                        <span class="rounded-full px-2 py-0.5 text-[10px] font-semibold {{ in_array($m->status, ['sent', 'received'], true) ? 'bg-emerald-500/20 text-emerald-300' : 'bg-rose-500/20 text-rose-300' }}">
-                                            {{ strtoupper($m->status) }}
-                                        </span>
+                                        <span
+                                            class="rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                                            :class="(m.status === 'sent' || m.status === 'received') ? 'bg-emerald-500/20 text-emerald-300' : 'bg-rose-500/20 text-rose-300'"
+                                            x-text="(m.status || '').toUpperCase()"
+                                        ></span>
                                         <button
                                             type="button"
-                                            @click="prepareReply(@js($replyEmail), @js($m->subject), @js($m->in_reply_to), @js($m->body))"
+                                            @click="prepareReply(m)"
                                             class="rounded-lg border border-white/15 bg-white/5 px-2.5 py-1 text-[11px] font-medium text-zinc-200 hover:bg-white/10"
                                         >
                                             Balas
@@ -222,19 +242,75 @@
                                     </div>
                                 </div>
                                 <p class="mt-1 text-[11px] text-zinc-400">
-                                    {{ $m->direction === 'inbound' ? 'From: ' . $m->from_email : 'To: ' . $m->to_email }} &bull; {{ $m->created_at?->diffForHumans() }}
+                                    <span x-text="m.direction === 'inbound' ? ('Dari: ' + m.from_email) : ('Ke: ' + m.to_email)"></span>
+                                    &bull; <span x-text="m.created_at_human || 'baru saja'"></span>
                                 </p>
-                                <p class="mt-1.5 line-clamp-2 text-[11px] text-zinc-300 whitespace-pre-wrap">{{ $m->body }}</p>
-                                @if ($m->error_message)
-                                    <p class="mt-1 text-[11px] text-rose-300">{{ $m->error_message }}</p>
-                                @endif
+                                <p class="mt-1.5 text-[11px] text-zinc-200 whitespace-pre-wrap" x-text="m.body"></p>
+                                <p x-show="m.error_message" class="mt-1 text-[11px] text-amber-300" x-text="m.error_message"></p>
                             </div>
-                        @empty
-                            <p class="py-6 text-center text-xs text-zinc-500">Belum ada email di workspace ini.</p>
-                        @endforelse
+                        </template>
+
+                        <p x-show="filteredMessages().length === 0" class="py-6 text-center text-xs text-zinc-500">
+                            Belum ada email di tab ini.
+                        </p>
                     </div>
                 </div>
             </div>
         </div>
     </div>
+
+    <script>
+        function hermesEmailConsole() {
+            return {
+                draftWithAi: false,
+                providerId: '{{ $providers->first()?->id ?? '' }}',
+                clientKey: '',
+                toEmail: @js(old('to_email', '')),
+                subject: @js(old('subject', '')),
+                inReplyTo: @js(old('in_reply_to', '')),
+                body: @js(old('body', '')),
+                filter: 'all',
+                messages: @json($messagesJson),
+
+                init() {
+                    this.syncKey();
+                    setInterval(() => this.pollInbox(), 5000);
+                },
+
+                syncKey() {
+                    if (this.providerId && window.HermesVault) {
+                        this.clientKey = window.HermesVault.getApiKey(this.providerId) || '';
+                    }
+                },
+
+                filteredMessages() {
+                    if (this.filter === 'all') return this.messages;
+                    return this.messages.filter((m) => m.direction === this.filter);
+                },
+
+                prepareReply(m) {
+                    const target = m.direction === 'inbound' ? m.from_email : m.to_email;
+                    this.toEmail = target || '';
+                    const subj = m.subject || '';
+                    this.subject = subj.toLowerCase().startsWith('re:') ? subj : ('Re: ' + subj);
+                    this.inReplyTo = m.in_reply_to || '';
+                    this.body = '';
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                },
+
+                async pollInbox() {
+                    try {
+                        const res = await fetch(@json(route('emails.poll')), {
+                            headers: { 'Accept': 'application/json' },
+                        });
+                        if (!res.ok) return;
+                        const data = await res.json();
+                        if (Array.isArray(data.messages)) {
+                            this.messages = data.messages;
+                        }
+                    } catch {}
+                },
+            };
+        }
+    </script>
 </x-app-layout>

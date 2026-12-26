@@ -9,8 +9,9 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
-use Symfony\Component\HttpFoundation\StreamedResponse;
 use Illuminate\View\View;
+use Symfony\Component\HttpFoundation\StreamedResponse;
+use Throwable;
 
 class BackupController extends Controller
 {
@@ -50,20 +51,59 @@ class BackupController extends Controller
             'access_token' => ['nullable', 'string', 'max:2000'],
             'folder_id' => ['nullable', 'string', 'max:180'],
             'webhook_url' => ['nullable', 'url', 'max:500'],
+            'include_api_keys' => ['nullable', 'boolean'],
+            'client_api_keys_json' => ['nullable', 'string', 'max:20000'],
         ]);
+
+        $includeApiKeys = $request->boolean('include_api_keys');
+        $clientKeys = [];
+        if ($includeApiKeys && ! empty($validated['client_api_keys_json'])) {
+            $decoded = json_decode((string) $validated['client_api_keys_json'], true);
+            if (is_array($decoded)) {
+                $clientKeys = $decoded;
+            }
+        }
 
         $backup = $this->backupService->createAndUpload($workspace, $request->user(), [
             'destination' => $validated['destination'],
             'access_token' => $validated['access_token'] ?? null,
             'folder_id' => $validated['folder_id'] ?? null,
             'webhook_url' => $validated['webhook_url'] ?? null,
+            'include_api_keys' => $includeApiKeys,
+            'client_api_keys' => $clientKeys,
         ]);
 
         if ($backup->status === 'failed') {
             return back()->withErrors(['backup' => 'Backup lokal terbuat, namun upload ke Drive gagal: '.$backup->error_message]);
         }
 
-        return back()->with('status', "Backup [{$backup->file_name}] siap ({$backup->status}).");
+        $keyNote = $includeApiKeys ? ' (termasuk API Key & Session Chat)' : ' (tanpa API Key)';
+
+        return back()->with('status', "Backup [{$backup->file_name}] siap{$keyNote} ({$backup->status}).");
+    }
+
+    public function restore(Request $request, DriveBackup $backup): RedirectResponse
+    {
+        /** @var Workspace $workspace */
+        $workspace = $request->attributes->get('workspace');
+        abort_unless($backup->workspace_id === $workspace->id, 403);
+
+        try {
+            $summary = $this->backupService->restore($backup, $workspace, $request->user());
+
+            $redirect = back()->with(
+                'status',
+                "Restore selesai: {$summary['conversations']} session chat ({$summary['messages']} pesan), {$summary['memories']} memory, {$summary['skills']} skill, {$summary['providers']} provider."
+            );
+
+            if (! empty($summary['client_api_keys'])) {
+                $redirect->with('restored_client_api_keys', $summary['client_api_keys']);
+            }
+
+            return $redirect;
+        } catch (Throwable $e) {
+            return back()->withErrors(['backup' => 'Gagal restore backup: '.$e->getMessage()]);
+        }
     }
 
     public function download(Request $request, DriveBackup $backup): StreamedResponse

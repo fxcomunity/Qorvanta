@@ -4,13 +4,16 @@ namespace App\Services;
 
 use App\Models\EmailAccount;
 use App\Models\EmailMessage;
+use App\Models\User;
 use App\Models\Workspace;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Str;
 use InvalidArgumentException;
 use Throwable;
 
 /**
- * Sends and replies to emails per workspace using configured SMTP accounts (or system mailer).
+ * Sends and replies to emails per workspace using configured SMTP accounts (or system mailer),
+ * and delivers directly to registered Hermes recipient inboxes so user-to-user chat via email works instantly.
  */
 class EmailService
 {
@@ -21,6 +24,7 @@ class EmailService
         string $body,
         ?EmailAccount $account = null,
         ?string $inReplyTo = null,
+        ?User $sender = null,
     ): EmailMessage {
         if (! filter_var($toEmail, FILTER_VALIDATE_EMAIL)) {
             throw new InvalidArgumentException("Invalid recipient email [{$toEmail}].");
@@ -35,8 +39,15 @@ class EmailService
                 ->first();
         }
 
-        $fromEmail = $account?->from_email ?: (string) config('mail.from.address', 'noreply@qorvanta.my.id');
-        $fromName = $account?->from_name ?: (string) config('mail.from.name', 'Qorvanta Hermes');
+        $owner = $sender ?? $workspace->owner;
+        $fromEmail = $account?->from_email
+            ?: ($owner?->email ?: (string) config('mail.from.address', 'noreply@qorvanta.my.id'));
+        $fromName = $account?->from_name
+            ?: ($owner?->name ?: (string) config('mail.from.name', 'Qorvanta Hermes'));
+
+        $threadId = ($inReplyTo !== null && trim($inReplyTo) !== '')
+            ? trim($inReplyTo)
+            : '<hermes-'.Str::uuid().'@qorvanta.my.id>';
 
         $record = EmailMessage::create([
             'workspace_id' => $workspace->id,
@@ -46,12 +57,38 @@ class EmailService
             'to_email' => $toEmail,
             'subject' => $subject,
             'body' => $body,
-            'in_reply_to' => $inReplyTo,
+            'in_reply_to' => $threadId,
             'status' => 'sending',
         ]);
 
+        // 1. Direct Hermes User-to-User Inbox delivery if recipient matches a Hermes user or EmailAccount.
+        $internalDelivered = $this->deliverToInternalRecipient(
+            fromEmail: $fromEmail,
+            fromName: $fromName,
+            toEmail: $toEmail,
+            subject: $subject,
+            body: $body,
+            threadId: $threadId,
+            senderWorkspaceId: $workspace->id,
+        );
+
+        // 2. External SMTP delivery (if user configured SMTP OR system mailer is external).
+        $hasCustomSmtp = $account !== null && ! empty($account->smtp_host);
+        $defaultMailer = (string) config('mail.default', 'log');
+        $shouldAttemptExternalMail = $hasCustomSmtp || ! in_array($defaultMailer, ['log', 'null', ''], true);
+
+        if (! $shouldAttemptExternalMail && $internalDelivered) {
+            $record->forceFill([
+                'status' => 'sent',
+                'sent_at' => now(),
+                'error_message' => null,
+            ])->save();
+
+            return $record->fresh();
+        }
+
         try {
-            if ($account && ! empty($account->smtp_host)) {
+            if ($hasCustomSmtp) {
                 $scheme = match (strtolower((string) $account->smtp_encryption)) {
                     'ssl', 'smtps' => 'smtps',
                     default => 'smtp',
@@ -70,13 +107,13 @@ class EmailService
                 $mailer = Mail::mailer();
             }
 
-            $mailer->raw($body, function ($message) use ($fromEmail, $fromName, $toEmail, $subject, $inReplyTo): void {
+            $mailer->raw($body, function ($message) use ($fromEmail, $fromName, $toEmail, $subject, $threadId): void {
                 $message->from($fromEmail, $fromName)
                     ->to($toEmail)
                     ->subject($subject);
 
-                if ($inReplyTo !== null && $inReplyTo !== '') {
-                    $message->getHeaders()->addTextHeader('In-Reply-To', $inReplyTo);
+                if ($threadId !== '') {
+                    $message->getHeaders()->addTextHeader('In-Reply-To', $threadId);
                 }
             });
 
@@ -86,13 +123,90 @@ class EmailService
                 'error_message' => null,
             ])->save();
         } catch (Throwable $e) {
-            $record->forceFill([
-                'status' => 'failed',
-                'error_message' => mb_substr($e->getMessage(), 0, 500),
-            ])->save();
+            if ($internalDelivered) {
+                // Delivered to recipient's Hermes Inbox internally even though external SMTP wasn't reachable.
+                $record->forceFill([
+                    'status' => 'sent',
+                    'sent_at' => now(),
+                    'error_message' => 'Terkirim ke Inbox Hermes penerima (SMTP eksternal: '.mb_substr($e->getMessage(), 0, 180).')',
+                ])->save();
+            } else {
+                $record->forceFill([
+                    'status' => 'failed',
+                    'error_message' => mb_substr($e->getMessage(), 0, 500),
+                ])->save();
+            }
         }
 
         return $record->fresh();
+    }
+
+    private function deliverToInternalRecipient(
+        string $fromEmail,
+        string $fromName,
+        string $toEmail,
+        string $subject,
+        string $body,
+        string $threadId,
+        int $senderWorkspaceId,
+    ): bool {
+        $normalizedTo = strtolower(trim($toEmail));
+        if ($normalizedTo === '') {
+            return false;
+        }
+
+        $targetAccount = EmailAccount::query()
+            ->whereRaw('LOWER(from_email) = ?', [$normalizedTo])
+            ->with(['workspace', 'user'])
+            ->first();
+
+        $recipientUser = $targetAccount?->user
+            ?? User::query()->whereRaw('LOWER(email) = ?', [$normalizedTo])->first();
+
+        if (! $recipientUser) {
+            return false;
+        }
+
+        $targetWorkspace = $targetAccount?->workspace
+            ?? $recipientUser->ownedWorkspaces()->orderByDesc('is_personal')->orderBy('id')->first()
+            ?? $recipientUser->workspaces()->orderByDesc('is_personal')->orderBy('id')->first();
+
+        if (! $targetWorkspace) {
+            $targetWorkspace = app(WorkspaceService::class)->createWorkspace($recipientUser, [
+                'name' => "{$recipientUser->name}'s Workspace",
+                'description' => 'Personal AI Agent workspace.',
+            ], isPersonal: true);
+        }
+
+        // Avoid duplicating inbound into the exact same workspace if user emails themselves from the same workspace.
+        $inbound = EmailMessage::create([
+            'workspace_id' => $targetWorkspace->id,
+            'email_account_id' => $targetAccount?->id,
+            'direction' => 'inbound',
+            'from_email' => $fromEmail,
+            'to_email' => $toEmail,
+            'subject' => $subject,
+            'body' => $body,
+            'in_reply_to' => $threadId,
+            'status' => 'received',
+            'sent_at' => now(),
+        ]);
+
+        if ($targetWorkspace->id !== $senderWorkspaceId || strtolower($fromEmail) !== $normalizedTo) {
+            try {
+                app(NotificationDispatcherService::class)->send(
+                    workspace: $targetWorkspace,
+                    user: $recipientUser,
+                    title: "Email masuk dari {$fromName}",
+                    body: "{$subject}\n".Str::limit(preg_replace('/\s+/', ' ', $body) ?? '', 140),
+                    severity: 'alert',
+                    actionUrl: route('emails.index'),
+                );
+            } catch (Throwable) {
+            }
+        }
+
+        return $inbound->id > 0;
     }
 
     /**

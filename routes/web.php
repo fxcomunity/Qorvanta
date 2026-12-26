@@ -145,6 +145,7 @@ Route::middleware(['auth', 'workspace.active'])->group(function (): void {
 
     // Email Automation & AI Reply
     Route::get('/emails', [EmailController::class, 'index'])->name('emails.index');
+    Route::get('/emails/poll', [EmailController::class, 'poll'])->name('emails.poll');
     Route::post('/emails/accounts', [EmailController::class, 'storeAccount'])->name('emails.accounts.store');
     Route::post('/emails/accounts/{emailAccount}/sync', [EmailController::class, 'syncInbox'])->name('emails.accounts.sync');
     Route::delete('/emails/accounts/{emailAccount}', [EmailController::class, 'destroyAccount'])->name('emails.accounts.destroy');
@@ -154,6 +155,7 @@ Route::middleware(['auth', 'workspace.active'])->group(function (): void {
     Route::get('/backups', [BackupController::class, 'index'])->name('backups.index');
     Route::post('/backups', [BackupController::class, 'store'])->name('backups.store');
     Route::get('/backups/{backup}/download', [BackupController::class, 'download'])->name('backups.download');
+    Route::post('/backups/{backup}/restore', [BackupController::class, 'restore'])->name('backups.restore');
     Route::delete('/backups/{backup}', [BackupController::class, 'destroy'])->name('backups.destroy');
 
     // WhatsApp Bridge (QR Code, Pairing Code & Auto-Notify)
