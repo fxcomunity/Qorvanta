@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\AgentRun;
 use App\Models\AuditLog;
 use App\Models\Conversation;
+use App\Models\RoleChangeRequest;
 use App\Models\UsageLedger;
 use App\Models\User;
 use App\Models\Workspace;
@@ -66,7 +67,17 @@ class AdminController extends Controller
             'users_workspace_limit' => Schema::hasColumn('users', 'workspace_limit'),
             'email_accounts' => Schema::hasTable('email_accounts'),
             'drive_backups' => Schema::hasTable('drive_backups'),
+            'role_change_requests' => Schema::hasTable('role_change_requests'),
         ];
+
+        $roleRequests = $schemaChecks['role_change_requests']
+            ? RoleChangeRequest::query()
+                ->with(['requester:id,name,email,role', 'targetUser:id,name,email,role', 'reviewer:id,name,email'])
+                ->orderByRaw("CASE WHEN status = 'pending' THEN 0 ELSE 1 END")
+                ->latest('id')
+                ->limit(25)
+                ->get()
+            : collect();
 
         $controls = $this->platformControl->all();
         $sysWa = $controls['whatsapp_system_gateway'] ?? [];
@@ -82,6 +93,7 @@ class AdminController extends Controller
             'users' => $users,
             'workspaces' => $workspaces,
             'recentAudits' => $recentAudits,
+            'roleRequests' => $roleRequests,
             'schemaChecks' => $schemaChecks,
             'hasPendingSchema' => in_array(false, $schemaChecks, true),
             'controls' => $controls,
@@ -178,37 +190,170 @@ class AdminController extends Controller
 
         $validated = $request->validate([
             'role' => ['required', 'in:member,owner,admin'],
+            'reason' => ['nullable', 'string', 'max:400'],
         ]);
 
         $newRole = $validated['role'];
 
         if ($user->id === $actor->id && $newRole !== $actor->role) {
-            return back()->withErrors(['role' => 'You cannot change your own role from this panel.']);
+            return back()->withErrors(['role' => 'Anda tidak dapat mengubah role akun sendiri dari panel ini.']);
         }
 
-        if (! $actor->isAdmin() && ($newRole === 'admin' || $user->isAdmin())) {
-            abort(403, 'Only an Admin can assign or modify the admin role.');
+        if ($user->role === $newRole) {
+            return back()->with('status', "Role {$user->name} sudah {$newRole}.");
         }
 
-        $oldRole = $user->role;
-        $user->update(['role' => $newRole]);
+        // Only Owner can directly promote/demote roles (including member <-> admin <-> owner).
+        if ($actor->isOwner()) {
+            $oldRole = $user->role;
+            $user->update(['role' => $newRole]);
+
+            $this->auditLogService->record(
+                action: 'admin.user_role_updated',
+                user: $actor,
+                auditable: $user,
+                context: [
+                    'target_user_id' => $user->id,
+                    'target_email' => $user->email,
+                    'old_role' => $oldRole,
+                    'new_role' => $newRole,
+                    'direct_by_owner' => true,
+                ],
+                request: $request,
+            );
+
+            return redirect()
+                ->route('admin.index')
+                ->with('status', "Owner langsung mengubah role {$user->name} ({$user->email}) dari {$oldRole} ke {$newRole}.");
+        }
+
+        // Admin cannot touch Owner accounts or promote to Owner.
+        if ($user->isOwner() || $newRole === 'owner') {
+            abort(403, 'Hanya akun Owner yang dapat mengubah atau menetapkan role Owner.');
+        }
+
+        if (! Schema::hasTable('role_change_requests')) {
+            return back()->withErrors(['role' => 'Tabel role_change_requests belum dimigrasi. Klik Run Pending Migrations terlebih dahulu.']);
+        }
+
+        // Admin role changes (promote member -> admin OR demote admin -> member) require Owner ACC confirmation.
+        $roleReq = RoleChangeRequest::create([
+            'requester_id' => $actor->id,
+            'target_user_id' => $user->id,
+            'from_role' => $user->role,
+            'to_role' => $newRole,
+            'reason' => trim((string) ($validated['reason'] ?? '')) ?: "Pengajuan oleh Admin {$actor->name}",
+            'status' => 'pending',
+        ]);
 
         $this->auditLogService->record(
-            action: 'admin.user_role_updated',
+            action: 'admin.role_change_requested',
             user: $actor,
             auditable: $user,
             context: [
+                'request_id' => $roleReq->id,
                 'target_user_id' => $user->id,
                 'target_email' => $user->email,
+                'from_role' => $user->role,
+                'to_role' => $newRole,
+            ],
+            request: $request,
+        );
+
+        // Notify all active Owners so they can review & ACC.
+        $owners = User::query()->where('role', 'owner')->where('is_active', true)->get();
+        foreach ($owners as $owner) {
+            $ownerWs = $owner->ownedWorkspaces()->first() ?? $owner->workspaces()->first();
+            if ($ownerWs) {
+                $this->notificationDispatcher->send(
+                    workspace: $ownerWs,
+                    user: $owner,
+                    title: 'Konfirmasi Perubahan Role (Perlu ACC Owner)',
+                    body: "Admin {$actor->name} mengajukan perubahan role {$user->name} ({$user->email}): {$user->role} -> {$newRole}.",
+                    severity: 'urgent',
+                    actionUrl: route('admin.index'),
+                );
+            }
+        }
+
+        return redirect()
+            ->route('admin.index')
+            ->with('status', "Permintaan ubah role {$user->name} ({$user->role} -> {$newRole}) masuk ke log persetujuan Owner (menunggu ACC Owner).");
+    }
+
+    public function approveRoleRequest(Request $request, RoleChangeRequest $roleRequest): RedirectResponse
+    {
+        $actor = $request->user();
+        abort_unless($actor->isOwner(), 403, 'Hanya Owner yang berhak menyetujui (ACC) perubahan role.');
+
+        if ($roleRequest->status !== 'pending') {
+            return back()->withErrors(['role' => 'Permintaan ini sudah diproses sebelumnya.']);
+        }
+
+        $target = $roleRequest->targetUser;
+        if (! $target) {
+            return back()->withErrors(['role' => 'User target tidak ditemukan.']);
+        }
+
+        $oldRole = $target->role;
+        $target->update(['role' => $roleRequest->to_role]);
+
+        $roleRequest->update([
+            'status' => 'approved',
+            'reviewed_by' => $actor->id,
+            'reviewed_at' => now(),
+            'review_note' => 'Disetujui (ACC) oleh Owner',
+        ]);
+
+        $this->auditLogService->record(
+            action: 'owner.role_change_approved',
+            user: $actor,
+            auditable: $target,
+            context: [
+                'request_id' => $roleRequest->id,
+                'requester_id' => $roleRequest->requester_id,
                 'old_role' => $oldRole,
-                'new_role' => $newRole,
+                'new_role' => $roleRequest->to_role,
             ],
             request: $request,
         );
 
         return redirect()
             ->route('admin.index')
-            ->with('status', "Updated {$user->name} ({$user->email}) role from {$oldRole} to {$newRole}.");
+            ->with('status', "ACC berhasil: Role {$target->name} resmi diubah dari {$oldRole} ke {$roleRequest->to_role}.");
+    }
+
+    public function rejectRoleRequest(Request $request, RoleChangeRequest $roleRequest): RedirectResponse
+    {
+        $actor = $request->user();
+        abort_unless($actor->isOwner(), 403, 'Hanya Owner yang berhak menolak perubahan role.');
+
+        if ($roleRequest->status !== 'pending') {
+            return back()->withErrors(['role' => 'Permintaan ini sudah diproses sebelumnya.']);
+        }
+
+        $roleRequest->update([
+            'status' => 'rejected',
+            'reviewed_by' => $actor->id,
+            'reviewed_at' => now(),
+            'review_note' => 'Ditolak oleh Owner',
+        ]);
+
+        $this->auditLogService->record(
+            action: 'owner.role_change_rejected',
+            user: $actor,
+            auditable: $roleRequest->targetUser,
+            context: [
+                'request_id' => $roleRequest->id,
+                'from_role' => $roleRequest->from_role,
+                'to_role' => $roleRequest->to_role,
+            ],
+            request: $request,
+        );
+
+        return redirect()
+            ->route('admin.index')
+            ->with('status', "Pengajuan perubahan role #{$roleRequest->id} ditolak oleh Owner.");
     }
 
     public function toggleUserActive(Request $request, User $user): RedirectResponse
@@ -219,8 +364,8 @@ class AdminController extends Controller
             return back()->withErrors(['user' => 'You cannot deactivate your own account.']);
         }
 
-        if (! $actor->isAdmin() && $user->isAdmin()) {
-            abort(403, 'Only an Admin can modify an admin account.');
+        if (! $actor->isOwner() && ($user->isOwner() || $user->isAdmin())) {
+            abort(403, 'Hanya Owner yang dapat menonaktifkan akun Admin atau Owner.');
         }
 
         $user->update(['is_active' => ! $user->is_active]);

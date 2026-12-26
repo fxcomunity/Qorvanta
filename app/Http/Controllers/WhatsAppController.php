@@ -73,18 +73,26 @@ class WhatsAppController extends Controller
         ]);
 
         $systemGateway = $this->platformControl->all()['whatsapp_system_gateway'] ?? [];
-        $mode = $validated['gateway_mode'] ?? (! empty($validated['gateway_url']) ? 'custom' : (! empty($systemGateway['gateway_url']) ? 'system' : 'custom'));
+        $mode = $validated['gateway_mode'] ?? 'custom';
 
         if ($mode === 'system' && empty($systemGateway['gateway_url'])) {
             return back()->withInput()->withErrors([
-                'gateway_mode' => 'Gateway sistem belum dikonfigurasi oleh Admin. Pilih "Punya Sendiri" atau isi URL gateway sistem di Admin Panel.',
+                'gateway_mode' => 'Gateway sistem belum dikonfigurasi oleh Admin. Gunakan gateway Punya Sendiri.',
             ]);
         }
 
         if ($mode === 'custom' && in_array($validated['driver'] ?? 'waha', ['waha', 'evolution', 'webhook', 'cloud_api'], true) && empty($validated['gateway_url'])) {
             return back()->withInput()->withErrors([
-                'gateway_url' => 'URL Gateway wajib diisi jika memilih Punya Sendiri untuk driver '.$validated['driver'].'.',
+                'gateway_url' => 'URL Gateway wajib diisi untuk driver '.$validated['driver'].'.',
             ]);
+        }
+
+        if ($mode === 'custom' && ! empty($validated['gateway_url'])) {
+            try {
+                app(\App\Services\UrlSafetyService::class)->assertSafeExternalUrl($validated['gateway_url'], 'WhatsApp Gateway URL');
+            } catch (\InvalidArgumentException $e) {
+                return back()->withInput()->withErrors(['gateway_url' => $e->getMessage()]);
+            }
         }
 
         $phone = $this->whatsApp->normalizePhone($validated['phone_number']);

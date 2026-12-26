@@ -282,24 +282,47 @@ class HermesAgentPlatformTest extends TestCase
     public function test_admin_and_owner_panel_authorization_and_role_management(): void
     {
         $member = User::factory()->create(['role' => 'member']);
-        $owner = User::factory()->create(['role' => 'owner']);
         $admin = User::factory()->create(['role' => 'admin']);
+        $owner = User::factory()->create(['role' => 'owner']);
 
         $this->actingAs($member)->get(route('admin.index'))->assertForbidden();
-        $this->actingAs($owner)->get(route('admin.index'))->assertOk();
         $this->actingAs($admin)->get(route('admin.index'))->assertOk();
+        $this->actingAs($owner)->get(route('admin.index'))->assertOk();
 
-        // Owner cannot promote to admin.
-        $this->actingAs($owner)
-            ->patch(route('admin.users.role', $member), ['role' => 'admin'])
-            ->assertForbidden();
-
-        // Admin can promote member to owner and admin.
+        // Admin cannot directly promote member -> admin; it creates a pending RoleChangeRequest for Owner ACC.
         $this->actingAs($admin)
             ->patch(route('admin.users.role', $member), ['role' => 'admin'])
             ->assertRedirect(route('admin.index'));
 
+        $this->assertSame('member', $member->fresh()->role);
+        $roleReq = \App\Models\RoleChangeRequest::firstOrFail();
+        $this->assertSame('pending', $roleReq->status);
+        $this->assertSame('admin', $roleReq->to_role);
+
+        // Admin cannot self-approve the request (403).
+        $this->actingAs($admin)
+            ->post(route('admin.role-requests.approve', $roleReq))
+            ->assertForbidden();
+
+        // Owner approves (ACC) the request -> member becomes admin.
+        $this->actingAs($owner)
+            ->post(route('admin.role-requests.approve', $roleReq))
+            ->assertRedirect(route('admin.index'));
+
         $this->assertSame('admin', $member->fresh()->role);
+        $this->assertSame('approved', $roleReq->fresh()->status);
+
+        // Owner can also directly demote admin back to member without needing approval.
+        $this->actingAs($owner)
+            ->patch(route('admin.users.role', $member), ['role' => 'member'])
+            ->assertRedirect(route('admin.index'));
+
+        $this->assertSame('member', $member->fresh()->role);
+
+        // Admin cannot modify an Owner account.
+        $this->actingAs($admin)
+            ->patch(route('admin.users.role', $owner), ['role' => 'member'])
+            ->assertForbidden();
     }
 
     public function test_tools_tester_agents_direct_run_and_tasks_run_now(): void
@@ -1000,5 +1023,62 @@ class HermesAgentPlatformTest extends TestCase
             'workspace_id' => $workspace->id,
             'content' => 'Selalu jawab dalam Bahasa Indonesia.',
         ]);
+    }
+
+    public function test_security_headers_ssrf_guard_suspended_jwt_and_rbac(): void
+    {
+        // 1. Security Headers present on web responses
+        $this->get(route('login'))
+            ->assertOk()
+            ->assertHeader('X-Content-Type-Options', 'nosniff')
+            ->assertHeader('X-Frame-Options', 'SAMEORIGIN')
+            ->assertHeader('Referrer-Policy', 'strict-origin-when-cross-origin')
+            ->assertHeader('Content-Security-Policy');
+
+        // 2. SSRF Protection blocks internal / cloud metadata URLs
+        $user = User::factory()->create();
+        $this->actingAs($user)->get(route('dashboard'))->assertOk();
+
+        $this->actingAs($user)
+            ->post(route('models.store'), [
+                'name' => 'SSRF Probe',
+                'driver' => 'compatible',
+                'base_url' => 'http://169.254.169.254/latest/meta-data/',
+                'default_model' => 'gpt-4o-mini',
+                'key_storage_mode' => 'client',
+            ])
+            ->assertSessionHasErrors('base_url');
+
+        $this->actingAs($user)
+            ->post(route('whatsapp.store'), [
+                'label' => 'SSRF WA',
+                'gateway_mode' => 'custom',
+                'driver' => 'waha',
+                'gateway_url' => 'http://127.0.0.1:5432',
+                'phone_number' => '081234567890',
+                'link_method' => 'qr',
+            ])
+            ->assertSessionHasErrors('gateway_url');
+
+        $this->actingAs($user)
+            ->post(route('emails.accounts.store'), [
+                'label' => 'SSRF SMTP',
+                'from_name' => 'Test',
+                'from_email' => 'test@example.com',
+                'smtp_host' => '127.0.0.1',
+                'smtp_port' => 25,
+                'smtp_encryption' => 'none',
+                'password' => 'pass',
+            ])
+            ->assertSessionHasErrors('smtp_host');
+
+        // 3. Suspended user cannot auto-login via previously issued House Key JWT
+        $jwt = app(JwtService::class)->issueForUser($user, 'Old Key', 30)['jwt'];
+        $user->update(['is_active' => false]);
+        auth()->logout();
+
+        $this->postJson(route('auth.jwt-login'), ['jwt' => $jwt])
+            ->assertStatus(401)
+            ->assertJson(['authenticated' => false]);
     }
 }

@@ -82,12 +82,16 @@ Route::middleware(['auth', 'workspace.active'])->group(function (): void {
     Route::get('/chat', [ChatController::class, 'index'])->name('chat.index');
     Route::get('/chat/{conversation}', [ChatController::class, 'index'])->name('chat.show');
     Route::post('/chat/conversations', [ChatController::class, 'storeConversation'])->name('chat.conversations.store');
-    Route::post('/chat/{conversation}/send', [ChatController::class, 'send'])->name('chat.send');
+    Route::post('/chat/{conversation}/send', [ChatController::class, 'send'])
+        ->middleware('throttle:ai-requests')
+        ->name('chat.send');
     Route::delete('/chat/{conversation}', [ChatController::class, 'destroy'])->name('chat.conversations.destroy');
 
     // Agents
     Route::get('/agents', [AgentController::class, 'index'])->name('agents.index');
-    Route::post('/agents/run', [AgentController::class, 'run'])->name('agents.run');
+    Route::post('/agents/run', [AgentController::class, 'run'])
+        ->middleware('throttle:ai-requests')
+        ->name('agents.run');
     Route::post('/agents/clear-failed', [AgentController::class, 'clearFailed'])->name('agents.clear-failed');
     Route::post('/agents/{agentRun}/cancel', [AgentController::class, 'cancel'])->name('agents.cancel');
     Route::delete('/agents/{agentRun}', [AgentController::class, 'destroy'])->name('agents.destroy');
@@ -149,7 +153,9 @@ Route::middleware(['auth', 'workspace.active'])->group(function (): void {
     Route::post('/emails/accounts', [EmailController::class, 'storeAccount'])->name('emails.accounts.store');
     Route::post('/emails/accounts/{emailAccount}/sync', [EmailController::class, 'syncInbox'])->name('emails.accounts.sync');
     Route::delete('/emails/accounts/{emailAccount}', [EmailController::class, 'destroyAccount'])->name('emails.accounts.destroy');
-    Route::post('/emails/send', [EmailController::class, 'send'])->name('emails.send');
+    Route::post('/emails/send', [EmailController::class, 'send'])
+        ->middleware('throttle:email-send')
+        ->name('emails.send');
 
     // Workspace Backup to Google Drive / Webhook
     Route::get('/backups', [BackupController::class, 'index'])->name('backups.index');
@@ -160,12 +166,22 @@ Route::middleware(['auth', 'workspace.active'])->group(function (): void {
 
     // WhatsApp Bridge (QR Code, Pairing Code & Auto-Notify)
     Route::get('/whatsapp', [WhatsAppController::class, 'index'])->name('whatsapp.index');
-    Route::post('/whatsapp', [WhatsAppController::class, 'store'])->name('whatsapp.store');
-    Route::post('/whatsapp/{connection}/qr', [WhatsAppController::class, 'generateQr'])->name('whatsapp.qr');
-    Route::post('/whatsapp/{connection}/code', [WhatsAppController::class, 'generateCode'])->name('whatsapp.code');
+    Route::post('/whatsapp', [WhatsAppController::class, 'store'])
+        ->middleware('throttle:whatsapp-actions')
+        ->name('whatsapp.store');
+    Route::post('/whatsapp/{connection}/qr', [WhatsAppController::class, 'generateQr'])
+        ->middleware('throttle:whatsapp-actions')
+        ->name('whatsapp.qr');
+    Route::post('/whatsapp/{connection}/code', [WhatsAppController::class, 'generateCode'])
+        ->middleware('throttle:whatsapp-actions')
+        ->name('whatsapp.code');
     Route::get('/whatsapp/{connection}/status', [WhatsAppController::class, 'status'])->name('whatsapp.status');
-    Route::post('/whatsapp/{connection}/verify', [WhatsAppController::class, 'verify'])->name('whatsapp.verify');
-    Route::post('/whatsapp/{connection}/test', [WhatsAppController::class, 'sendTest'])->name('whatsapp.test');
+    Route::post('/whatsapp/{connection}/verify', [WhatsAppController::class, 'verify'])
+        ->middleware('throttle:whatsapp-actions')
+        ->name('whatsapp.verify');
+    Route::post('/whatsapp/{connection}/test', [WhatsAppController::class, 'sendTest'])
+        ->middleware('throttle:whatsapp-actions')
+        ->name('whatsapp.test');
     Route::post('/whatsapp/{connection}/toggle', [WhatsAppController::class, 'toggleNotify'])->name('whatsapp.toggle');
     Route::delete('/whatsapp/{connection}', [WhatsAppController::class, 'destroy'])->name('whatsapp.destroy');
 
@@ -178,6 +194,8 @@ Route::middleware(['auth', 'workspace.active'])->group(function (): void {
         Route::post('/whatsapp-gateway/start', [AdminController::class, 'startLocalWhatsAppGateway'])->name('whatsapp-gateway.start');
         Route::post('/billing-contact', [AdminController::class, 'updateBillingContact'])->name('billing-contact.update');
         Route::patch('/users/{user}/role', [AdminController::class, 'updateUserRole'])->name('users.role');
+        Route::post('/role-requests/{roleRequest}/approve', [AdminController::class, 'approveRoleRequest'])->name('role-requests.approve');
+        Route::post('/role-requests/{roleRequest}/reject', [AdminController::class, 'rejectRoleRequest'])->name('role-requests.reject');
         Route::patch('/users/{user}/workspace-limit', [AdminController::class, 'updateWorkspaceLimit'])->name('users.workspace-limit');
         Route::post('/users/{user}/toggle', [AdminController::class, 'toggleUserActive'])->name('users.toggle');
         Route::post('/migrations/run', [AdminController::class, 'runMigrations'])->name('migrations.run');

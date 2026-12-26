@@ -46,6 +46,20 @@ class JwtAuthController extends Controller
         $user = $verified['user'];
         $tokenRecord = $verified['token'];
 
+        if (! $user->is_active) {
+            $this->auditLogService->record(
+                action: 'auth.jwt_login_blocked_inactive',
+                user: $user,
+                auditable: $tokenRecord,
+                request: $request,
+            );
+
+            return response()->json([
+                'authenticated' => false,
+                'message' => 'This account has been suspended.',
+            ], 403);
+        }
+
         Auth::login($user, remember: true);
         $request->session()->regenerate();
         $user->forceFill(['last_login_at' => now()])->save();

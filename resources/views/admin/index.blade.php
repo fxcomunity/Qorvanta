@@ -228,12 +228,80 @@
             </div>
         </section>
 
+        <!-- Owner Role Approval Queue & Log -->
+        <section class="rounded-2xl border border-indigo-400/25 bg-[#0d1017]/90 p-6">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                    <h2 class="text-sm font-semibold text-white">Log &amp; Persetujuan Perubahan Role (Wajib ACC Owner)</h2>
+                    <p class="mt-0.5 text-xs text-zinc-400">
+                        Role <strong>Owner</strong> dapat menaikkan/menurunkan Admin secara langsung. Jika <strong>Admin</strong> mengajukan kenaikan/penurunan role user, permohonan tercatat di log ini dan menunggu konfirmasi (ACC) dari Owner.
+                    </p>
+                </div>
+                <span class="rounded-full bg-indigo-500/20 px-3 py-1 text-[11px] font-semibold text-indigo-200">
+                    Pending: {{ $roleRequests->where('status', 'pending')->count() }}
+                </span>
+            </div>
+
+            <div class="mt-4 space-y-2.5">
+                @forelse ($roleRequests as $req)
+                    <div class="flex flex-wrap items-center justify-between gap-3 rounded-xl border {{ $req->status === 'pending' ? 'border-amber-400/35 bg-amber-500/[0.06]' : 'border-white/[0.07] bg-white/[0.02]' }} p-3.5 text-xs">
+                        <div class="min-w-0 space-y-1">
+                            <div class="flex flex-wrap items-center gap-2">
+                                <span class="rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase {{ $req->status === 'approved' ? 'bg-emerald-500/20 text-emerald-300' : ($req->status === 'rejected' ? 'bg-rose-500/20 text-rose-300' : 'bg-amber-500/20 text-amber-200') }}">
+                                    {{ $req->status }}
+                                </span>
+                                <span class="font-semibold text-white">{{ $req->targetUser?->name ?? 'User' }}</span>
+                                <span class="font-mono text-[11px] text-zinc-400">({{ $req->targetUser?->email }})</span>
+                                <span class="rounded bg-white/[0.06] px-2 py-0.5 font-mono text-[11px] text-cyan-300">
+                                    {{ $req->from_role }} &rarr; {{ $req->to_role }}
+                                </span>
+                            </div>
+                            <p class="text-[11px] text-zinc-400">
+                                Diajukan oleh <strong class="text-zinc-200">{{ $req->requester?->name }}</strong> ({{ $req->requester?->role }}) &bull; {{ $req->created_at?->diffForHumans() }}
+                                @if ($req->reviewer)
+                                    &bull; Diputuskan oleh <strong class="text-zinc-200">{{ $req->reviewer->name }}</strong> ({{ $req->reviewed_at?->diffForHumans() }})
+                                @endif
+                            </p>
+                        </div>
+
+                        @if ($req->status === 'pending' && $actor->isOwner())
+                            <div class="flex items-center gap-2">
+                                <form method="POST" action="{{ route('admin.role-requests.approve', $req) }}">
+                                    @csrf
+                                    <button type="submit" class="rounded-lg bg-emerald-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-500">
+                                        ACC (Setujui)
+                                    </button>
+                                </form>
+                                <form method="POST" action="{{ route('admin.role-requests.reject', $req) }}">
+                                    @csrf
+                                    <button type="submit" class="rounded-lg border border-rose-500/35 bg-rose-500/15 px-3 py-1.5 text-[11px] font-semibold text-rose-200 hover:bg-rose-500/25">
+                                        Tolak
+                                    </button>
+                                </form>
+                            </div>
+                        @elseif ($req->status === 'pending')
+                            <span class="text-[11px] font-medium text-amber-300">Menunggu ACC Owner</span>
+                        @endif
+                    </div>
+                @empty
+                    <p class="py-4 text-center text-xs text-zinc-500">Belum ada log pengajuan perubahan role.</p>
+                @endforelse
+            </div>
+        </section>
+
         <!-- User & Role Management -->
         <section class="rounded-2xl border border-white/[0.08] bg-[#0d1017]/80 p-6">
             <div class="flex items-center justify-between">
                 <div>
                     <h2 class="text-sm font-semibold text-white">User &amp; Role Management</h2>
-                    <p class="mt-0.5 text-xs text-zinc-400">Kelola hak akses (<code class="text-zinc-300">admin</code>, <code class="text-zinc-300">owner</code>, <code class="text-zinc-300">member</code>) dan status aktif pengguna.</p>
+                    <p class="mt-0.5 text-xs text-zinc-400">
+                        Hierarki: <code class="text-amber-300">owner</code> &gt; <code class="text-indigo-300">admin</code> &gt; <code class="text-zinc-300">member</code>.
+                        @if ($actor->isOwner())
+                            Sebagai <strong>Owner</strong>, perubahan role langsung aktif.
+                        @else
+                            Sebagai <strong>Admin</strong>, menaikkan/menurunkan role memerlukan ACC dari <strong>Owner</strong>.
+                        @endif
+                    </p>
                 </div>
                 <span class="rounded-full border border-white/[0.08] bg-white/[0.04] px-3 py-1 text-[11px] text-zinc-300">
                     Your Role: <strong class="uppercase text-indigo-300">{{ $actor->role }}</strong>
@@ -260,22 +328,27 @@
                                     <div class="font-mono text-[11px] text-zinc-400">{{ $u->email }}</div>
                                 </td>
                                 <td class="py-3">
+                                    @php
+                                        $canEditRole = $u->id !== $actor->id && ($actor->isOwner() || ! $u->isOwner());
+                                    @endphp
                                     <form method="POST" action="{{ route('admin.users.role', $u) }}" class="inline-flex items-center gap-1.5">
                                         @csrf
                                         @method('PATCH')
                                         <select
                                             name="role"
-                                            @disabled($u->id === $actor->id || (! $actor->isAdmin() && $u->isAdmin()))
+                                            @disabled(! $canEditRole)
                                             class="rounded-lg border border-white/[0.1] bg-[#07080d] px-2 py-1 text-xs text-zinc-100 disabled:opacity-50"
                                         >
                                             <option value="member" @selected($u->role === 'member')>member</option>
-                                            <option value="owner" @selected($u->role === 'owner')>owner</option>
-                                            @if ($actor->isAdmin() || $u->isAdmin())
-                                                <option value="admin" @selected($u->role === 'admin')>admin</option>
+                                            <option value="admin" @selected($u->role === 'admin')>admin</option>
+                                            @if ($actor->isOwner() || $u->isOwner())
+                                                <option value="owner" @selected($u->role === 'owner')>owner</option>
                                             @endif
                                         </select>
-                                        @if ($u->id !== $actor->id && ($actor->isAdmin() || ! $u->isAdmin()))
-                                            <button type="submit" class="rounded-lg bg-zinc-800 px-2.5 py-1 text-[11px] text-zinc-200 hover:bg-zinc-700">Save</button>
+                                        @if ($canEditRole)
+                                            <button type="submit" class="rounded-lg bg-zinc-800 px-2.5 py-1 text-[11px] text-zinc-200 hover:bg-zinc-700">
+                                                {{ $actor->isOwner() ? 'Save' : 'Ajukan ACC' }}
+                                            </button>
                                         @endif
                                     </form>
                                 </td>
@@ -297,7 +370,7 @@
                                 </td>
                                 <td class="py-3 text-zinc-400">{{ $u->last_login_at?->diffForHumans() ?? '—' }}</td>
                                 <td class="py-3 text-right">
-                                    @if ($u->id !== $actor->id && ($actor->isAdmin() || ! $u->isAdmin()))
+                                    @if ($u->id !== $actor->id && ($actor->isOwner() || ! ($u->isOwner() || $u->isAdmin())))
                                         <form method="POST" action="{{ route('admin.users.toggle', $u) }}">
                                             @csrf
                                             <button type="submit" class="rounded-lg border border-white/[0.1] px-2.5 py-1 text-[11px] text-zinc-300 hover:bg-white/[0.06]">

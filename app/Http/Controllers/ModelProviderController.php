@@ -98,6 +98,14 @@ class ModelProviderController extends Controller
         $baseUrl = $validated['base_url']
             ?: (AIProviderFactory::DEFAULT_BASE_URLS[$validated['driver']] ?? null);
 
+        if ($baseUrl !== null && $baseUrl !== '') {
+            try {
+                app(\App\Services\UrlSafetyService::class)->assertSafeExternalUrl($baseUrl, 'Provider Base URL');
+            } catch (\InvalidArgumentException $e) {
+                return back()->withInput()->withErrors(['base_url' => $e->getMessage()]);
+            }
+        }
+
         $attributes = [
             'workspace_id' => $workspace->id,
             'user_id' => $request->user()->id,

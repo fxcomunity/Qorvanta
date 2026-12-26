@@ -103,6 +103,30 @@
                         </button>
                     </form>
 
+                    <!-- Panduan Cara Mendapatkan SMTP & IMAP -->
+                    <div class="mt-4 rounded-xl border border-cyan-500/25 bg-cyan-500/[0.05] p-3.5 text-[11px] leading-relaxed text-zinc-300" x-data="{ openGuide: false }">
+                        <button type="button" @click="openGuide = !openGuide" class="flex w-full items-center justify-between font-semibold text-cyan-200">
+                            <span>Cara Mendapatkan SMTP &amp; IMAP (Gmail / cPanel / Outlook)</span>
+                            <span x-text="openGuide ? 'Tutup ▲' : 'Lihat Panduan ▼'"></span>
+                        </button>
+                        <div x-show="openGuide" style="display: none;" class="mt-2.5 space-y-2 border-t border-white/[0.08] pt-2.5 text-zinc-300">
+                            <div>
+                                <p class="font-semibold text-white">1. Gmail (Pribadi / Google Workspace):</p>
+                                <p class="text-zinc-400">Aktifkan <strong>Verifikasi 2 Langkah</strong> di akun Google &rarr; buka <em>Google Account &gt; Security &gt; App Passwords</em> &rarr; buat password aplikasi 16 huruf (jangan pakai password login biasa).</p>
+                                <p class="mt-0.5 font-mono text-[10px] text-cyan-300">SMTP: smtp.gmail.com (Port 587 TLS) &bull; IMAP: imap.gmail.com (Port 993)</p>
+                            </div>
+                            <div>
+                                <p class="font-semibold text-white">2. Email Domain Sendiri (cPanel / KiosPanel Webmail):</p>
+                                <p class="text-zinc-400">Login ke panel hosting &rarr; buka <strong>Email Accounts</strong> &rarr; klik <strong>Connect Devices</strong> &rarr; salin <em>Mail Client Manual Settings</em>.</p>
+                                <p class="mt-0.5 font-mono text-[10px] text-cyan-300">SMTP: mail.domainanda.com (Port 465 SSL / 587 TLS) &bull; IMAP: mail.domainanda.com (Port 993)</p>
+                            </div>
+                            <div>
+                                <p class="font-semibold text-white">3. Zoho / Outlook:</p>
+                                <p class="font-mono text-[10px] text-cyan-300">Zoho: smtp.zoho.com:587 &amp; imap.zoho.com:993 | Outlook: smtp-mail.outlook.com:587 &amp; outlook.office365.com:993</p>
+                            </div>
+                        </div>
+                    </div>
+
                     @if ($accounts->isNotEmpty())
                         <div class="mt-5 space-y-2 border-t border-white/[0.08] pt-4">
                             <h3 class="text-xs font-semibold uppercase tracking-wider text-zinc-400">Akun Terhubung</h3>

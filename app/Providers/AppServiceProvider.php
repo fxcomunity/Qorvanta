@@ -8,6 +8,7 @@ use Illuminate\Database\Events\ConnectionEstablished;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Facades\URL;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -25,6 +26,10 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(PostgresSchemaService $schemaService): void
     {
+        if (app()->environment('production')) {
+            URL::forceScheme('https');
+        }
+
         Event::listen(ConnectionEstablished::class, function (ConnectionEstablished $event) use ($schemaService): void {
             $schemaService->ensureSchema($event->connection);
         });
@@ -41,6 +46,18 @@ class AppServiceProvider extends ServiceProvider
 
         RateLimiter::for('jwt-login', function (Request $request): Limit {
             return Limit::perMinute(20)->by($request->ip());
+        });
+
+        RateLimiter::for('whatsapp-actions', function (Request $request): Limit {
+            return Limit::perMinute(15)->by(($request->user()?->id ?? 'guest').'|'.$request->ip());
+        });
+
+        RateLimiter::for('email-send', function (Request $request): Limit {
+            return Limit::perMinute(20)->by(($request->user()?->id ?? 'guest').'|'.$request->ip());
+        });
+
+        RateLimiter::for('ai-requests', function (Request $request): Limit {
+            return Limit::perMinute(30)->by(($request->user()?->id ?? 'guest').'|'.$request->ip());
         });
     }
 }

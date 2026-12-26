@@ -115,6 +115,16 @@ class EmailController extends Controller
             'password' => ['required', 'string', 'max:500'],
         ]);
 
+        $urlSafety = app(\App\Services\UrlSafetyService::class);
+        try {
+            $urlSafety->assertSafeHost($validated['smtp_host'], 'SMTP Host');
+            if (! empty($validated['imap_host'])) {
+                $urlSafety->assertSafeHost($validated['imap_host'], 'IMAP Host');
+            }
+        } catch (\InvalidArgumentException $e) {
+            return back()->withInput()->withErrors(['smtp_host' => $e->getMessage()]);
+        }
+
         $hasAny = EmailAccount::query()->where('workspace_id', $workspace->id)->exists();
 
         EmailAccount::create([

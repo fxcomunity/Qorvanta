@@ -236,11 +236,10 @@
 
     <script>
         function whatsappForm() {
-            const systemReachable = @json((bool) ($systemHealth['reachable'] ?? false));
             return {
-                gatewayMode: systemReachable ? 'system' : 'custom',
-                driver: 'waha',
-                gatewayUrl: 'http://127.0.0.1:3001',
+                gatewayMode: 'custom',
+                driver: 'fonnte',
+                gatewayUrl: 'https://api.fonnte.com/send',
                 applyDriverDefaults() {
                     if (this.driver === 'fonnte') {
                         this.gatewayUrl = 'https://api.fonnte.com/send';
@@ -249,7 +248,7 @@
                     } else if (this.driver === 'cloud_api') {
                         this.gatewayUrl = 'https://graph.facebook.com/v20.0/YOUR_PHONE_NUMBER_ID/messages';
                     } else if (this.driver === 'waha') {
-                        this.gatewayUrl = 'http://127.0.0.1:3001';
+                        this.gatewayUrl = '';
                     } else {
                         this.gatewayUrl = '';
                     }
