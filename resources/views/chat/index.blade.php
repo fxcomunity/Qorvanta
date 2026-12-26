@@ -1,5 +1,5 @@
 <x-app-layout title="Chat AI" header="Hermes Chat AI">
-    <div class="grid h-full min-h-0 gap-3 sm:gap-5 lg:grid-cols-12" x-data="hermesChatGptConsole()">
+    <div class="grid h-full min-h-0 gap-3 sm:gap-5 lg:grid-cols-12 lg:grid-rows-1" x-data="hermesChatGptConsole()">
         <button
             type="button"
             x-show="mobileSidebarOpen"
