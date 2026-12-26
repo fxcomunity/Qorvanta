@@ -13,9 +13,34 @@
     @vite(['resources/css/app.css', 'resources/js/app.js'])
     @livewireStyles
 </head>
-<body class="min-h-[100dvh] overflow-x-hidden bg-[#07080d] text-zinc-100" x-data="{ mobileNavOpen: false }" @keydown.escape.window="mobileNavOpen = false">
+<body class="{{ request()->routeIs('chat.*') ? 'h-[100dvh] overflow-hidden' : 'min-h-[100dvh] overflow-x-hidden' }} bg-[#07080d] text-zinc-100" x-data="{ mobileNavOpen: false }" @keydown.escape.window="mobileNavOpen = false">
     @php
-        $navGroups = collect(config('hermes.navigation', []))->groupBy('group');
+        $navItems = collect(config('hermes.navigation', []));
+        $hasAutomationIntegrations = $installedAutomationTools->contains('send_email')
+            || $installedAutomationTools->contains('backup_to_drive')
+            || $installedAutomationTools->contains(fn ($toolName) => str_starts_with($toolName, 'mcp_'))
+            || $pendingAgentApprovalsAvailable
+            || $whatsappAvailable;
+        $navItems = $navItems->reject(function ($item) use ($automationAvailable, $hasAutomationIntegrations, $installedAutomationTools, $whatsappAvailable): bool {
+            if (! $automationAvailable && in_array($item['key'], ['agents', 'tasks'], true)) {
+                return true;
+            }
+
+            if ($item['key'] === 'emails' && ! $installedAutomationTools->contains('send_email')) {
+                return true;
+            }
+
+            if ($item['key'] === 'backups' && ! $installedAutomationTools->contains('backup_to_drive')) {
+                return true;
+            }
+
+            if ($item['key'] === 'whatsapp' && ! $whatsappAvailable) {
+                return true;
+            }
+
+            return $item['group'] === 'Automation' && ! $hasAutomationIntegrations;
+        });
+        $navGroups = $navItems->groupBy('group');
         $icons = [
             'dashboard' => 'M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6',
             'chat' => 'M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z',
@@ -37,7 +62,7 @@
         $userInitial = strtoupper(substr($currentUser->name ?? 'U', 0, 1));
     @endphp
 
-    <div class="flex min-h-[100dvh]">
+    <div class="{{ request()->routeIs('chat.*') ? 'flex h-full min-h-0' : 'flex min-h-[100dvh]' }}">
         <!-- Mobile & Android Hamburger Backdrop -->
         <div
             x-show="mobileNavOpen"
@@ -50,7 +75,7 @@
         <!-- Sidebar / Android Hamburger Drawer -->
         <aside
             :class="mobileNavOpen ? 'translate-x-0 shadow-2xl shadow-black' : '-translate-x-full lg:translate-x-0'"
-            class="fixed inset-y-0 left-0 z-50 flex w-72 max-w-[85vw] flex-col border-r border-white/[0.08] bg-[#0a0c12] transition-transform duration-200 ease-out lg:static lg:w-64"
+            class="fixed inset-y-0 left-0 z-50 flex w-72 max-w-[85vw] flex-col border-r border-white/[0.08] bg-[#0a0c12] transition-transform duration-200 ease-out lg:sticky lg:top-0 lg:h-[100dvh] lg:w-64 lg:self-start"
         >
             <div class="flex h-16 items-center justify-between border-b border-white/[0.08] px-4">
                 <a href="{{ route('dashboard') }}" class="flex items-center gap-3 min-w-0" @click="mobileNavOpen = false">
@@ -90,7 +115,7 @@
                 </div>
             </div>
 
-            <nav class="flex-1 space-y-5 overflow-y-auto px-3 py-4">
+            <nav class="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-y-contain px-3 py-4">
                 @foreach ($navGroups as $groupName => $items)
                     <div>
                         <div class="mb-1.5 px-3 text-[10px] font-semibold uppercase tracking-widest text-zinc-500">
@@ -153,7 +178,7 @@
         </aside>
 
         <!-- Main Column -->
-        <div class="flex min-w-0 flex-1 flex-col">
+        <div class="{{ request()->routeIs('chat.*') ? 'flex h-full min-h-0 min-w-0 flex-1 flex-col' : 'flex min-w-0 flex-1 flex-col' }}">
             <!-- Topbar -->
             <header class="sticky top-0 z-30 flex h-16 items-center justify-between gap-2 border-b border-white/[0.08] bg-[#07080d]/95 px-3 sm:px-6">
                 <div class="flex min-w-0 items-center gap-2.5 sm:gap-3">
@@ -272,8 +297,8 @@
             </header>
 
             <!-- Page Content (extra bottom padding on mobile for Android bottom bar) -->
-            <main class="flex-1 p-3.5 pb-24 sm:p-6 lg:p-8 lg:pb-8">
-                <div class="mx-auto max-w-7xl">
+            <main class="{{ request()->routeIs('chat.*') ? 'h-[calc(100dvh-8rem)] min-h-0 flex-none overflow-hidden p-0 lg:h-[calc(100dvh-4rem)]' : 'flex-1 p-3.5 pb-24 sm:p-6 lg:p-8 lg:pb-8' }}">
+                <div class="{{ request()->routeIs('chat.*') ? 'h-full min-h-0' : 'mx-auto max-w-7xl' }}">
                     @if (!empty($globalAnnouncement['enabled']) && !empty($globalAnnouncement['message']))
                         @php
                             $annLevel = $globalAnnouncement['level'] ?? 'info';

@@ -16,3 +16,5 @@ Folder `aplikasi/` ini berisi source code **Android Native** (tanpa hasil `.apk`
 - `app/src/main/AndroidManifest.xml`
 - `app/src/main/java/id/my/qorvanta/hermes/MainActivity.java`
 - `app/src/main/res/`
+
+Ikon launcher dan adaptive icon menggunakan logo Qorvanta yang diberikan, dengan fallback bitmap untuk perangkat Android lama.
