@@ -175,6 +175,63 @@
                 </div>
 
                 <div class="flex shrink-0 items-center gap-2 sm:gap-3">
+                    <!-- Notification Bell & Browser/HP Push Controls -->
+                    <div class="relative" x-data="hermesNotificationBell()" x-init="init()" @click.outside="open = false">
+                        <button
+                            type="button"
+                            @click="toggleMenu()"
+                            class="relative flex h-9 w-9 items-center justify-center rounded-xl border border-white/[0.09] bg-zinc-900/90 text-zinc-300 transition hover:border-white/[0.18] hover:text-white"
+                            aria-label="Notifications"
+                        >
+                            <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
+                            </svg>
+                            <span
+                                x-show="unreadCount > 0"
+                                style="display: none;"
+                                x-text="unreadCount > 9 ? '9+' : unreadCount"
+                                class="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-500 px-1 text-[9px] font-bold text-white"
+                            ></span>
+                        </button>
+
+                        <div
+                            x-show="open"
+                            style="display: none;"
+                            class="absolute right-0 z-50 mt-2 w-80 max-w-[90vw] rounded-2xl border border-white/[0.1] bg-[#0f131d] p-3 shadow-2xl shadow-black/80"
+                        >
+                            <div class="flex items-center justify-between border-b border-white/[0.08] pb-2">
+                                <span class="text-xs font-semibold text-white">Notifikasi Agent &amp; Alert</span>
+                                <div class="flex items-center gap-2">
+                                    <button type="button" @click="sendTestNotif()" class="text-[11px] font-medium text-cyan-300 hover:text-cyan-200">Tes Notif</button>
+                                    <button type="button" @click="markAllRead()" class="text-[11px] text-zinc-400 hover:text-zinc-200">Read all</button>
+                                </div>
+                            </div>
+
+                            <div class="mt-2" x-show="!isAndroidApp && permission !== 'granted'">
+                                <button
+                                    type="button"
+                                    @click="requestBrowserPermission()"
+                                    class="w-full rounded-xl border border-indigo-400/30 bg-indigo-500/15 px-3 py-2 text-[11px] font-semibold text-indigo-200 hover:bg-indigo-500/25"
+                                >
+                                    Aktifkan Notif Pop-up Browser / HP
+                                </button>
+                            </div>
+
+                            <div class="mt-2 max-h-64 space-y-2 overflow-y-auto">
+                                <template x-for="item in recent" :key="item.id">
+                                    <a :href="item.action_url || '#'" class="block rounded-xl border border-white/[0.07] bg-white/[0.02] p-2.5 transition hover:bg-white/[0.05]">
+                                        <div class="flex items-center justify-between gap-2">
+                                            <span class="truncate text-xs font-semibold" :class="item.severity === 'urgent' ? 'text-rose-300' : 'text-white'" x-text="item.title"></span>
+                                            <span class="shrink-0 text-[10px] text-zinc-500" x-text="item.created_at_human"></span>
+                                        </div>
+                                        <p class="mt-1 line-clamp-2 text-[11px] text-zinc-400" x-text="item.body"></p>
+                                    </a>
+                                </template>
+                                <p x-show="recent.length === 0" class="py-6 text-center text-xs text-zinc-500">Belum ada notifikasi masuk.</p>
+                            </div>
+                        </div>
+                    </div>
+
                     @livewire('workspace-switcher')
 
                     <div class="hidden items-center gap-2 rounded-xl border border-white/[0.08] bg-zinc-900/70 py-1 pl-1.5 pr-3 md:flex">
@@ -202,6 +259,24 @@
             <!-- Page Content (extra bottom padding on mobile for Android bottom bar) -->
             <main class="flex-1 p-3.5 pb-24 sm:p-6 lg:p-8 lg:pb-8">
                 <div class="mx-auto max-w-7xl">
+                    @if (!empty($globalAnnouncement['enabled']) && !empty($globalAnnouncement['message']))
+                        @php
+                            $annLevel = $globalAnnouncement['level'] ?? 'info';
+                            $annClasses = $annLevel === 'urgent'
+                                ? 'border-rose-500/40 bg-rose-500/15 text-rose-100'
+                                : ($annLevel === 'warning'
+                                    ? 'border-amber-500/40 bg-amber-500/15 text-amber-100'
+                                    : 'border-indigo-400/35 bg-indigo-500/15 text-indigo-100');
+                        @endphp
+                        <div class="mb-5 flex items-start gap-3 rounded-2xl border px-4 py-3.5 text-xs sm:text-sm {{ $annClasses }}">
+                            <span class="mt-1 h-2.5 w-2.5 shrink-0 rounded-full {{ $annLevel === 'urgent' ? 'animate-ping bg-rose-400' : ($annLevel === 'warning' ? 'bg-amber-400' : 'bg-indigo-400') }}"></span>
+                            <div class="min-w-0 flex-1">
+                                <div class="font-semibold">{{ $globalAnnouncement['title'] ?: 'Pengumuman Global' }}</div>
+                                <p class="mt-0.5 text-xs leading-relaxed opacity-90">{{ $globalAnnouncement['message'] }}</p>
+                            </div>
+                        </div>
+                    @endif
+
                     @if (session('status'))
                         <div
                             x-data="{ show: true }"
@@ -318,6 +393,162 @@
         @if (session('hermes_issued_jwt'))
             localStorage.setItem(window.HermesVault.JWT_KEY, @json(session('hermes_issued_jwt')));
         @endif
+
+        window.HermesNotifier = {
+            swRegistration: null,
+
+            async initServiceWorker() {
+                if ('serviceWorker' in navigator) {
+                    try {
+                        this.swRegistration = await navigator.serviceWorker.register('/sw.js');
+                    } catch {}
+                }
+            },
+
+            async showHeadsUp(notif) {
+                const title = notif.title || 'Hermes Alert';
+                const body = notif.body || '';
+                const severity = notif.severity || 'info';
+                const url = notif.action_url || '/tasks';
+
+                // 1. Android Native APK Heads-up Notification (Google-style system alert)
+                if (window.HermesAndroidBridge && typeof window.HermesAndroidBridge.notify === 'function') {
+                    try {
+                        window.HermesAndroidBridge.notify(title, body, severity, url);
+                    } catch {}
+                }
+
+                // 2. Browser / ServiceWorker OS Notification
+                if ('Notification' in window && Notification.permission === 'granted') {
+                    const options = {
+                        body,
+                        icon: '/icons/hermes-icon.svg',
+                        badge: '/icons/hermes-icon.svg',
+                        tag: 'hermes-' + (notif.id || Date.now()),
+                        renotify: true,
+                        requireInteraction: severity === 'urgent',
+                        data: { url },
+                    };
+
+                    try {
+                        if (this.swRegistration && typeof this.swRegistration.showNotification === 'function') {
+                            await this.swRegistration.showNotification(title, options);
+                        } else {
+                            new Notification(title, options);
+                        }
+                    } catch {}
+                }
+
+                // 3. In-app Floating Heads-Up Banner Toast
+                this.renderToast(title, body, severity, url);
+            },
+
+            renderToast(title, body, severity, url) {
+                const containerId = 'hermes-toast-container';
+                let container = document.getElementById(containerId);
+                if (!container) {
+                    container = document.createElement('div');
+                    container.id = containerId;
+                    container.className = 'fixed right-4 top-20 z-[60] flex w-80 max-w-[92vw] flex-col gap-2.5';
+                    document.body.appendChild(container);
+                }
+
+                const card = document.createElement('a');
+                card.href = url || '#';
+                const border = severity === 'urgent'
+                    ? 'border-rose-500/60 bg-[#1a0d13]/95 text-rose-100'
+                    : 'border-indigo-400/50 bg-[#0e1424]/95 text-zinc-100';
+                card.className = `block rounded-2xl border p-4 shadow-2xl shadow-black/80 backdrop-blur-xl transition ${border}`;
+                card.innerHTML = `
+                    <div class="flex items-center justify-between gap-2">
+                        <span class="text-xs font-bold"></span>
+                        <span class="text-[10px] uppercase tracking-wider opacity-75">${severity === 'urgent' ? 'ALERT' : 'HERMES'}</span>
+                    </div>
+                    <p class="mt-1 text-xs leading-relaxed opacity-90 whitespace-pre-wrap"></p>
+                `;
+                card.querySelector('span.font-bold').textContent = title;
+                card.querySelector('p').textContent = body;
+                container.prepend(card);
+                setTimeout(() => card.remove(), 9000);
+            }
+        };
+
+        function hermesNotificationBell() {
+            return {
+                open: false,
+                unreadCount: 0,
+                recent: [],
+                permission: ('Notification' in window) ? Notification.permission : 'unsupported',
+                isAndroidApp: Boolean(window.HermesAndroidBridge),
+
+                async init() {
+                    await window.HermesNotifier.initServiceWorker();
+                    await this.poll();
+                    setInterval(() => this.poll(), 6000);
+                },
+
+                toggleMenu() {
+                    this.open = !this.open;
+                    if (this.open) this.poll();
+                },
+
+                async requestBrowserPermission() {
+                    if (!('Notification' in window)) return;
+                    this.permission = await Notification.requestPermission();
+                    if (this.permission === 'granted') {
+                        await this.sendTestNotif();
+                    }
+                },
+
+                async poll() {
+                    try {
+                        const res = await fetch(@json(route('notifications.poll')), {
+                            headers: { 'Accept': 'application/json' },
+                        });
+                        if (!res.ok) return;
+                        const data = await res.json();
+                        this.unreadCount = data.unread_count || 0;
+                        this.recent = data.recent || [];
+
+                        if (Array.isArray(data.pending)) {
+                            for (const n of data.pending) {
+                                await window.HermesNotifier.showHeadsUp(n);
+                            }
+                        }
+                    } catch {}
+                },
+
+                async sendTestNotif() {
+                    try {
+                        const res = await fetch(@json(route('notifications.test')), {
+                            method: 'POST',
+                            headers: {
+                                'Content-Type': 'application/json',
+                                'Accept': 'application/json',
+                                'X-CSRF-TOKEN': document.querySelector('meta[name=csrf-token]').content,
+                            },
+                            body: JSON.stringify({ severity: 'urgent' }),
+                        });
+                        if (res.ok) {
+                            await this.poll();
+                        }
+                    } catch {}
+                },
+
+                async markAllRead() {
+                    try {
+                        await fetch(@json(route('notifications.read-all')), {
+                            method: 'POST',
+                            headers: {
+                                'Accept': 'application/json',
+                                'X-CSRF-TOKEN': document.querySelector('meta[name=csrf-token]').content,
+                            },
+                        });
+                        this.unreadCount = 0;
+                    } catch {}
+                },
+            };
+        }
     </script>
 </body>
 </html>

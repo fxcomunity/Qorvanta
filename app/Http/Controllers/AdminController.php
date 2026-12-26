@@ -11,6 +11,8 @@ use App\Models\Workspace;
 use App\Services\AuditLogService;
 use App\Services\DashboardStatsService;
 use App\Services\JwtService;
+use App\Services\NotificationDispatcherService;
+use App\Services\PlatformControlService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
@@ -24,6 +26,8 @@ class AdminController extends Controller
         private readonly DashboardStatsService $statsService,
         private readonly AuditLogService $auditLogService,
         private readonly JwtService $jwtService,
+        private readonly PlatformControlService $platformControl,
+        private readonly NotificationDispatcherService $notificationDispatcher,
     ) {}
 
     public function index(Request $request): View
@@ -53,6 +57,8 @@ class AdminController extends Controller
             'skills_extended' => Schema::hasColumn('skills', 'source_type'),
             'usage_key_tracking' => Schema::hasColumn('usage_ledgers', 'key_fingerprint'),
             'provider_client_mode' => Schema::hasColumn('model_providers', 'key_storage_mode'),
+            'agent_notifications' => $this->notificationDispatcher->isReady(),
+            'platform_settings' => Schema::hasTable('platform_settings'),
         ];
 
         return view('admin.index', [
@@ -62,6 +68,7 @@ class AdminController extends Controller
             'recentAudits' => $recentAudits,
             'schemaChecks' => $schemaChecks,
             'hasPendingSchema' => in_array(false, $schemaChecks, true),
+            'controls' => $this->platformControl->all(),
             'system' => $this->statsService->systemStatus(),
             'platformStats' => [
                 'users' => $users->count(),
@@ -73,6 +80,78 @@ class AdminController extends Controller
                 'total_tokens' => (int) UsageLedger::sum('total_tokens'),
             ],
         ]);
+    }
+
+    public function updateMaintenance(Request $request): RedirectResponse
+    {
+        $validated = $request->validate([
+            'enabled' => ['nullable', 'boolean'],
+            'message' => ['required', 'string', 'min:5', 'max:1000'],
+        ]);
+
+        $enabled = $request->boolean('enabled');
+        $this->platformControl->updateMaintenance($enabled, $validated['message'], $request->user());
+
+        $this->auditLogService->record(
+            action: 'admin.maintenance_updated',
+            user: $request->user(),
+            context: ['enabled' => $enabled],
+            request: $request,
+        );
+
+        return redirect()
+            ->route('admin.index')
+            ->with('status', 'Maintenance mode is now '.($enabled ? 'ENABLED (non-admin users paused)' : 'DISABLED').'.');
+    }
+
+    public function updateAnnouncement(Request $request): RedirectResponse
+    {
+        $validated = $request->validate([
+            'enabled' => ['nullable', 'boolean'],
+            'title' => ['nullable', 'string', 'max:150'],
+            'message' => ['nullable', 'string', 'max:2000'],
+            'level' => ['required', 'in:info,warning,urgent'],
+            'broadcast_push' => ['nullable', 'boolean'],
+        ]);
+
+        $enabled = $request->boolean('enabled');
+        $title = trim((string) ($validated['title'] ?? '')) ?: 'Pengumuman Global';
+        $message = trim((string) ($validated['message'] ?? ''));
+
+        if ($enabled && $message === '') {
+            return back()->withErrors(['announcement' => 'Isi pesan pengumuman sebelum mengaktifkannya.']);
+        }
+
+        $this->platformControl->updateAnnouncement(
+            enabled: $enabled,
+            title: $title,
+            message: $message,
+            level: $validated['level'],
+            actor: $request->user(),
+        );
+
+        $pushed = 0;
+        if ($enabled && $request->boolean('broadcast_push')) {
+            $severity = match ($validated['level']) {
+                'urgent' => 'urgent',
+                'warning' => 'alert',
+                default => 'info',
+            };
+            $pushed = $this->notificationDispatcher->broadcastToAllUsers($title, $message, $severity, route('dashboard'));
+        }
+
+        $this->auditLogService->record(
+            action: 'admin.announcement_updated',
+            user: $request->user(),
+            context: ['enabled' => $enabled, 'level' => $validated['level'], 'pushed_count' => $pushed],
+            request: $request,
+        );
+
+        $suffix = $pushed > 0 ? " & broadcasted as live notification to {$pushed} user(s)." : '.';
+
+        return redirect()
+            ->route('admin.index')
+            ->with('status', 'Global announcement updated'.$suffix);
     }
 
     public function updateUserRole(Request $request, User $user): RedirectResponse

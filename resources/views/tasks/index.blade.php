@@ -89,6 +89,9 @@
                                     .then(({ ok, d }) => {
                                         runOk = ok && d.ok;
                                         runOutput = d.output || d.message || 'Done.';
+                                        if (runOk && d.notification && window.HermesNotifier) {
+                                            window.HermesNotifier.showHeadsUp(d.notification);
+                                        }
                                     })
                                     .catch(() => { runOk = false; runOutput = 'Network error running task.'; })
                                     .finally(() => running = false);

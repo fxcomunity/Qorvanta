@@ -479,4 +479,104 @@ class HermesAgentPlatformTest extends TestCase
         $this->post(route('agents.clear-failed'))->assertRedirect(route('agents.index'));
         $this->assertDatabaseMissing('agent_runs', ['id' => $failedRun->id]);
     }
+
+    public function test_notifications_dispatch_due_tasks_and_send_notification_tool(): void
+    {
+        $user = User::factory()->create();
+        $this->actingAs($user)->get(route('dashboard'))->assertOk();
+        $workspace = Workspace::where('owner_id', $user->id)->firstOrFail();
+
+        // SendNotificationTool dispatches a live notification.
+        $tool = new \App\AI\Tools\BuiltIn\SendNotificationTool();
+        $result = $tool->execute([
+            'title' => 'Peringatan Cuaca Badai',
+            'message' => 'Hujan lebat & angin kencang di Jakarta pukul 07:00 WIB.',
+            'severity' => 'urgent',
+        ], [
+            'workspace_id' => $workspace->id,
+            'user_id' => $user->id,
+        ]);
+
+        $this->assertTrue($result['sent']);
+
+        // Due scheduled task is automatically dispatched on poll.
+        \App\Models\ScheduledTask::create([
+            'workspace_id' => $workspace->id,
+            'user_id' => $user->id,
+            'name' => 'Tes notifikasi jam 7 pagi (halo)',
+            'prompt' => 'Halo! Ini tes notifikasi jam 7 pagi (WIB).',
+            'cron_expression' => '0 7 * * *',
+            'timezone' => 'Asia/Jakarta',
+            'status' => 'active',
+            'next_run_at' => now()->subMinute(),
+        ]);
+
+        $this->getJson(route('notifications.poll'))
+            ->assertOk()
+            ->assertJsonPath('ready', true)
+            ->assertJsonPath('unread_count', 2)
+            ->assertJsonFragment(['title' => 'Peringatan Cuaca Badai'])
+            ->assertJsonFragment(['title' => 'Tes notifikasi jam 7 pagi (halo)']);
+
+        // Subsequent poll should have 0 newly pending (already marked delivered).
+        $this->getJson(route('notifications.poll'))
+            ->assertOk()
+            ->assertJsonCount(0, 'pending');
+
+        $this->postJson(route('notifications.read-all'))->assertOk();
+        $this->getJson(route('notifications.poll'))
+            ->assertOk()
+            ->assertJsonPath('unread_count', 0);
+    }
+
+    public function test_admin_maintenance_mode_and_global_announcement_broadcast(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin']);
+        $member = User::factory()->create(['role' => 'member']);
+
+        $this->actingAs($admin)->get(route('dashboard'))->assertOk();
+        $this->actingAs($member)->get(route('dashboard'))->assertOk();
+
+        // Enable Maintenance Mode.
+        $this->actingAs($admin)
+            ->post(route('admin.maintenance.update'), [
+                'enabled' => '1',
+                'message' => 'Sedang update sistem Hermes.',
+            ])
+            ->assertRedirect(route('admin.index'));
+
+        // Member gets 503 maintenance page, while Admin keeps access.
+        $this->actingAs($member)->get(route('dashboard'))->assertStatus(503)->assertSee('Sedang update sistem Hermes.');
+        $this->actingAs($admin)->get(route('admin.index'))->assertOk();
+
+        // Disable Maintenance Mode and publish Global Announcement with push broadcast.
+        $this->actingAs($admin)
+            ->post(route('admin.maintenance.update'), [
+                'enabled' => '0',
+                'message' => 'Online',
+            ])
+            ->assertRedirect(route('admin.index'));
+
+        $this->actingAs($admin)
+            ->post(route('admin.announcement.update'), [
+                'enabled' => '1',
+                'title' => 'Peringatan Cuaca Ekstrem',
+                'message' => 'Waspada hujan badai di wilayah Jabodetabek hari ini.',
+                'level' => 'urgent',
+                'broadcast_push' => '1',
+            ])
+            ->assertRedirect(route('admin.index'));
+
+        $this->actingAs($member)
+            ->get(route('dashboard'))
+            ->assertOk()
+            ->assertSee('Peringatan Cuaca Ekstrem')
+            ->assertSee('Waspada hujan badai di wilayah Jabodetabek hari ini.');
+
+        $this->assertDatabaseHas('agent_notifications', [
+            'user_id' => $member->id,
+            'title' => 'Peringatan Cuaca Ekstrem',
+            'severity' => 'urgent',
+        ]);
+    }
 }

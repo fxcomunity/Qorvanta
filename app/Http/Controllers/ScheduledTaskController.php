@@ -7,6 +7,7 @@ use App\Models\Conversation;
 use App\Models\ModelProvider;
 use App\Models\ScheduledTask;
 use App\Models\Workspace;
+use App\Services\NotificationDispatcherService;
 use Cron\CronExpression;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -114,8 +115,12 @@ class ScheduledTaskController extends Controller
         return redirect()->route('tasks.index')->with('status', "Task \"{$task->name}\" updated.");
     }
 
-    public function runNow(Request $request, ScheduledTask $task, AgentLoop $agentLoop): JsonResponse
-    {
+    public function runNow(
+        Request $request,
+        ScheduledTask $task,
+        AgentLoop $agentLoop,
+        NotificationDispatcherService $dispatcher,
+    ): JsonResponse {
         /** @var Workspace $workspace */
         $workspace = $request->attributes->get('workspace');
         abort_unless($task->workspace_id === $workspace->id, 403);
@@ -134,11 +139,47 @@ class ScheduledTaskController extends Controller
             ->orderByDesc('is_default')
             ->first();
 
-        if ($provider === null) {
+        $nextRun = null;
+        try {
+            $cron = new CronExpression($task->cron_expression);
+            $nextRun = $cron->getNextRunDate('now', 0, false, $task->timezone ?: 'Asia/Jakarta');
+        } catch (Throwable) {
+        }
+
+        // If no AI provider or client key is missing, deliver direct notification from the task prompt.
+        $hasKey = $provider !== null && (($provider->key_storage_mode ?? 'client') === 'server' || ! empty($validated['client_api_key']));
+        if (! $hasKey) {
+            $notif = $dispatcher->send(
+                workspace: $workspace,
+                user: $request->user(),
+                title: $task->name,
+                body: $task->prompt,
+                severity: 'urgent',
+                task: $task,
+                actionUrl: route('tasks.index'),
+            );
+
+            $task->update([
+                'last_run_at' => now(),
+                'next_run_at' => $nextRun ?? $task->next_run_at,
+            ]);
+
+            $timeWib = now('Asia/Jakarta')->translatedFormat('l, d F Y, H:i:s').' WIB';
+
             return response()->json([
-                'ok' => false,
-                'message' => 'No active AI provider configured in this workspace. Add one in Models first.',
-            ], 422);
+                'ok' => true,
+                'output' => "Notifikasi terkirim & diterima ({$timeWib}):\n{$task->prompt}",
+                'notification' => $notif ? [
+                    'id' => $notif->id,
+                    'title' => $notif->title,
+                    'body' => $notif->body,
+                    'severity' => $notif->severity,
+                ] : [
+                    'title' => $task->name,
+                    'body' => $task->prompt,
+                    'severity' => 'urgent',
+                ],
+            ]);
         }
 
         $conversation = Conversation::create([
@@ -163,23 +204,37 @@ class ScheduledTaskController extends Controller
                 ],
             );
 
-            $nextRun = null;
-            try {
-                $cron = new CronExpression($task->cron_expression);
-                $nextRun = $cron->getNextRunDate('now', 0, false, $task->timezone ?: 'Asia/Jakarta');
-            } catch (Throwable) {
-            }
-
             $task->update([
                 'last_run_at' => now(),
                 'last_agent_run_id' => $run->id,
                 'next_run_at' => $nextRun ?? $task->next_run_at,
             ]);
 
+            $notif = $dispatcher->send(
+                workspace: $workspace,
+                user: $request->user(),
+                title: $task->name,
+                body: $run->final_output ?: $task->prompt,
+                severity: 'urgent',
+                task: $task,
+                agentRun: $run,
+                actionUrl: route('tasks.index'),
+            );
+
             return response()->json([
                 'ok' => true,
                 'agent_run_id' => $run->id,
                 'output' => $run->final_output,
+                'notification' => $notif ? [
+                    'id' => $notif->id,
+                    'title' => $notif->title,
+                    'body' => $notif->body,
+                    'severity' => $notif->severity,
+                ] : [
+                    'title' => $task->name,
+                    'body' => $run->final_output ?: $task->prompt,
+                    'severity' => 'urgent',
+                ],
             ]);
         } catch (Throwable $e) {
             return response()->json([

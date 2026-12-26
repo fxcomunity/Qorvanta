@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Middleware\CheckPlatformMaintenance;
 use App\Http\Middleware\EnsureActiveWorkspace;
 use App\Http\Middleware\EnsureAdminOrOwner;
 use Illuminate\Foundation\Application;
@@ -15,6 +16,7 @@ return Application::configure(basePath: dirname(__DIR__))
     )
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->trustProxies(at: '*');
+        $middleware->appendToGroup('web', CheckPlatformMaintenance::class);
         $middleware->alias([
             'workspace.active' => EnsureActiveWorkspace::class,
             'admin.panel' => EnsureAdminOrOwner::class,

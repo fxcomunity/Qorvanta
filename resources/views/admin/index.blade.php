@@ -18,6 +18,78 @@
             @endforeach
         </section>
 
+        <!-- Maintenance Mode & Pengumuman Global -->
+        <section class="grid gap-6 lg:grid-cols-2">
+            <!-- Maintenance Mode -->
+            <div class="rounded-2xl border {{ $controls['maintenance']['enabled'] ? 'border-amber-500/40 bg-amber-500/[0.06]' : 'border-white/[0.08] bg-[#0d1017]/80' }} p-6">
+                <div class="flex items-center justify-between gap-3">
+                    <div>
+                        <h2 class="text-sm font-semibold text-white">Maintenance Mode</h2>
+                        <p class="mt-0.5 text-xs text-zinc-400">Hentikan akses sementara untuk member/guest. Admin &amp; Owner tetap dapat masuk.</p>
+                    </div>
+                    <span class="rounded-full px-2.5 py-0.5 text-[10px] font-semibold uppercase {{ $controls['maintenance']['enabled'] ? 'bg-amber-500/20 text-amber-300' : 'bg-emerald-500/15 text-emerald-300' }}">
+                        {{ $controls['maintenance']['enabled'] ? 'Maintenance ON' : 'Online' }}
+                    </span>
+                </div>
+
+                <form method="POST" action="{{ route('admin.maintenance.update') }}" class="mt-4 space-y-3.5">
+                    @csrf
+                    <label class="flex cursor-pointer items-center gap-2.5 rounded-xl border border-white/[0.08] bg-[#07080d]/70 px-3.5 py-2.5 text-xs text-zinc-200">
+                        <input type="checkbox" name="enabled" value="1" @checked($controls['maintenance']['enabled']) class="h-4 w-4 rounded border-white/20 bg-[#07080d] text-amber-500">
+                        <span>Aktifkan Maintenance Mode (tampilkan halaman pemeliharaan)</span>
+                    </label>
+                    <div>
+                        <label class="mb-1 block text-xs font-medium text-zinc-300">Pesan Maintenance</label>
+                        <textarea name="message" rows="3" required class="w-full rounded-xl border border-white/[0.09] bg-[#07080d] px-3.5 py-2 text-xs text-zinc-100 outline-none focus:border-amber-400/70">{{ $controls['maintenance']['message'] }}</textarea>
+                    </div>
+                    <button type="submit" class="rounded-xl bg-amber-500 px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-amber-400">
+                        Save Maintenance Settings
+                    </button>
+                </form>
+            </div>
+
+            <!-- Pengumuman Global -->
+            <div class="rounded-2xl border {{ $controls['announcement']['enabled'] ? 'border-indigo-400/35 bg-indigo-500/[0.06]' : 'border-white/[0.08] bg-[#0d1017]/80' }} p-6">
+                <div class="flex items-center justify-between gap-3">
+                    <div>
+                        <h2 class="text-sm font-semibold text-white">Pengumuman Global &amp; Broadcast</h2>
+                        <p class="mt-0.5 text-xs text-zinc-400">Tampilkan banner di seluruh halaman dan opsional kirim notifikasi langsung ke HP/Browser semua user.</p>
+                    </div>
+                    <span class="rounded-full px-2.5 py-0.5 text-[10px] font-semibold uppercase {{ $controls['announcement']['enabled'] ? 'bg-indigo-500/20 text-indigo-200' : 'bg-zinc-800 text-zinc-400' }}">
+                        {{ $controls['announcement']['enabled'] ? 'Active' : 'Hidden' }}
+                    </span>
+                </div>
+
+                <form method="POST" action="{{ route('admin.announcement.update') }}" class="mt-4 space-y-3">
+                    @csrf
+                    <div class="grid gap-3 sm:grid-cols-2">
+                        <input type="text" name="title" value="{{ $controls['announcement']['title'] }}" placeholder="Judul (mis. Peringatan Cuaca / Update)" class="rounded-xl border border-white/[0.09] bg-[#07080d] px-3.5 py-2 text-xs text-zinc-100 outline-none focus:border-indigo-400/70">
+                        <select name="level" class="rounded-xl border border-white/[0.09] bg-[#07080d] px-3.5 py-2 text-xs text-zinc-100 outline-none">
+                            <option value="info" @selected($controls['announcement']['level'] === 'info')>Info (Biru/Indigo)</option>
+                            <option value="warning" @selected($controls['announcement']['level'] === 'warning')>Peringatan (Kuning/Oranye)</option>
+                            <option value="urgent" @selected($controls['announcement']['level'] === 'urgent')>Darurat / Badai (Merah)</option>
+                        </select>
+                    </div>
+                    <textarea name="message" rows="2" placeholder="Isi pengumuman global..." class="w-full rounded-xl border border-white/[0.09] bg-[#07080d] px-3.5 py-2 text-xs text-zinc-100 outline-none focus:border-indigo-400/70">{{ $controls['announcement']['message'] }}</textarea>
+
+                    <div class="flex flex-wrap gap-4 text-xs text-zinc-300">
+                        <label class="inline-flex cursor-pointer items-center gap-2">
+                            <input type="checkbox" name="enabled" value="1" @checked($controls['announcement']['enabled']) class="rounded border-white/20 bg-[#07080d] text-indigo-500">
+                            <span>Tampilkan Banner Global</span>
+                        </label>
+                        <label class="inline-flex cursor-pointer items-center gap-2 text-cyan-300">
+                            <input type="checkbox" name="broadcast_push" value="1" class="rounded border-white/20 bg-[#07080d] text-cyan-500">
+                            <span>Kirim juga ke Notif HP / Browser semua user</span>
+                        </label>
+                    </div>
+
+                    <button type="submit" class="rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-500 px-4 py-2 text-xs font-semibold text-white shadow-lg shadow-indigo-950/40 transition hover:from-indigo-500 hover:to-indigo-400">
+                        Save &amp; Publish Announcement
+                    </button>
+                </form>
+            </div>
+        </section>
+
         <!-- Schema & Migration Runner (SFTP Friendly) -->
         <section class="rounded-2xl border {{ $hasPendingSchema ? 'border-amber-500/35 bg-amber-500/[0.06]' : 'border-white/[0.08] bg-[#0d1017]/80' }} p-6">
             <div class="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
@@ -35,7 +107,7 @@
                 </form>
             </div>
 
-            <div class="mt-4 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+            <div class="mt-4 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
                 @foreach ($schemaChecks as $key => $ok)
                     <div class="flex items-center justify-between rounded-xl border border-white/[0.07] bg-[#07080d]/70 px-3.5 py-2.5 text-xs">
                         <span class="font-mono text-zinc-300">{{ $key }}</span>

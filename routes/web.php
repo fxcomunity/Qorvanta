@@ -9,6 +9,7 @@ use App\Http\Controllers\ChatController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\MemoryController;
 use App\Http\Controllers\ModelProviderController;
+use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\ScheduledTaskController;
 use App\Http\Controllers\SettingsController;
 use App\Http\Controllers\SkillController;
@@ -111,9 +112,16 @@ Route::middleware(['auth', 'workspace.active'])->group(function (): void {
     Route::post('/settings/house-keys', [JwtAuthController::class, 'store'])->name('house-keys.store');
     Route::delete('/settings/house-keys/{token}', [JwtAuthController::class, 'destroy'])->name('house-keys.destroy');
 
+    // Realtime Notifications (Browser Push & Android Native Bridge)
+    Route::get('/notifications/poll', [NotificationController::class, 'poll'])->name('notifications.poll');
+    Route::post('/notifications/test', [NotificationController::class, 'test'])->name('notifications.test');
+    Route::post('/notifications/read-all', [NotificationController::class, 'readAll'])->name('notifications.read-all');
+
     // Admin & Owner Panel
     Route::middleware('admin.panel')->prefix('admin')->name('admin.')->group(function (): void {
         Route::get('/', [AdminController::class, 'index'])->name('index');
+        Route::post('/maintenance', [AdminController::class, 'updateMaintenance'])->name('maintenance.update');
+        Route::post('/announcement', [AdminController::class, 'updateAnnouncement'])->name('announcement.update');
         Route::patch('/users/{user}/role', [AdminController::class, 'updateUserRole'])->name('users.role');
         Route::post('/users/{user}/toggle', [AdminController::class, 'toggleUserActive'])->name('users.toggle');
         Route::post('/migrations/run', [AdminController::class, 'runMigrations'])->name('migrations.run');

@@ -83,6 +83,20 @@
                     </div>
 
                     <div class="rounded-2xl border border-white/[0.09] bg-[#0d1017]/90 p-6 shadow-2xl shadow-black/70 backdrop-blur-xl sm:p-8">
+                        @if (!empty($globalAnnouncement['enabled']) && !empty($globalAnnouncement['message']))
+                            @php
+                                $annLevel = $globalAnnouncement['level'] ?? 'info';
+                                $annStyle = $annLevel === 'urgent'
+                                    ? 'border-rose-500/40 bg-rose-500/15 text-rose-100'
+                                    : ($annLevel === 'warning'
+                                        ? 'border-amber-500/40 bg-amber-500/15 text-amber-100'
+                                        : 'border-indigo-400/35 bg-indigo-500/15 text-indigo-100');
+                            @endphp
+                            <div class="mb-5 rounded-xl border px-4 py-3 text-xs {{ $annStyle }}">
+                                <div class="font-semibold">{{ $globalAnnouncement['title'] ?: 'Pengumuman Global' }}</div>
+                                <p class="mt-0.5 leading-relaxed opacity-90">{{ $globalAnnouncement['message'] }}</p>
+                            </div>
+                        @endif
                         <div id="house-key-banner" class="hidden mb-5 items-center justify-between gap-3 rounded-xl border border-indigo-400/30 bg-indigo-500/10 px-4 py-3 text-xs text-indigo-200">
                             <span class="flex items-center gap-2">
                                 <span class="h-2 w-2 animate-pulse rounded-full bg-indigo-400"></span>
