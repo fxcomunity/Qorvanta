@@ -13,6 +13,7 @@ use App\Services\DashboardStatsService;
 use App\Services\JwtService;
 use App\Services\NotificationDispatcherService;
 use App\Services\PlatformControlService;
+use App\Services\WhatsAppService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
@@ -28,6 +29,7 @@ class AdminController extends Controller
         private readonly JwtService $jwtService,
         private readonly PlatformControlService $platformControl,
         private readonly NotificationDispatcherService $notificationDispatcher,
+        private readonly WhatsAppService $whatsApp,
     ) {}
 
     public function index(Request $request): View
@@ -66,6 +68,14 @@ class AdminController extends Controller
             'drive_backups' => Schema::hasTable('drive_backups'),
         ];
 
+        $controls = $this->platformControl->all();
+        $sysWa = $controls['whatsapp_system_gateway'] ?? [];
+        $waGatewayHealth = $this->whatsApp->checkGatewayHealth(
+            $sysWa['gateway_url'] ?? null,
+            (string) ($sysWa['driver'] ?? 'waha'),
+            (string) ($sysWa['api_token'] ?? ''),
+        );
+
         return view('admin.index', [
             'actor' => $actor,
             'users' => $users,
@@ -73,7 +83,8 @@ class AdminController extends Controller
             'recentAudits' => $recentAudits,
             'schemaChecks' => $schemaChecks,
             'hasPendingSchema' => in_array(false, $schemaChecks, true),
-            'controls' => $this->platformControl->all(),
+            'controls' => $controls,
+            'waGatewayHealth' => $waGatewayHealth,
             'system' => $this->statsService->systemStatus(),
             'platformStats' => [
                 'users' => $users->count(),
@@ -231,7 +242,9 @@ class AdminController extends Controller
     public function updateSystemWhatsAppGateway(Request $request): RedirectResponse
     {
         $validated = $request->validate([
+            'driver' => ['nullable', 'in:waha,evolution,fonnte,wablas,cloud_api,webhook'],
             'gateway_url' => ['nullable', 'url', 'max:350'],
+            'session_name' => ['nullable', 'string', 'max:80'],
             'bearer_token' => ['nullable', 'string', 'max:300'],
             'enabled' => ['nullable', 'boolean'],
         ]);
@@ -241,6 +254,8 @@ class AdminController extends Controller
             bearerToken: trim((string) ($validated['bearer_token'] ?? '')),
             enabled: $request->boolean('enabled'),
             actor: $request->user(),
+            driver: (string) ($validated['driver'] ?? 'waha'),
+            sessionName: trim((string) ($validated['session_name'] ?? 'auto')) ?: 'auto',
         );
 
         $this->auditLogService->record(

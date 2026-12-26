@@ -31,11 +31,19 @@ class WhatsAppService
     {
         if (($conn->gateway_mode ?? 'custom') === 'system') {
             $sys = $this->platformControl->all()['whatsapp_system_gateway'] ?? [];
+            $sysSession = trim((string) ($sys['session_name'] ?? 'auto'));
+
+            $resolvedSession = trim((string) $conn->session_name);
+            if ($resolvedSession === '' || $resolvedSession === 'default') {
+                $resolvedSession = $sysSession === 'auto'
+                    ? "hermes_u{$conn->user_id}_{$conn->id}"
+                    : ($sysSession !== '' ? $sysSession : 'default');
+            }
 
             return [
                 'driver' => (string) ($sys['driver'] ?? 'waha'),
                 'gateway_url' => rtrim((string) ($sys['gateway_url'] ?? ''), '/'),
-                'session_name' => (string) ($sys['session_name'] ?? 'default') ?: 'default',
+                'session_name' => $resolvedSession,
                 'api_token' => (string) ($sys['api_token'] ?? ''),
             ];
         }
@@ -45,6 +53,51 @@ class WhatsAppService
             'gateway_url' => rtrim((string) $conn->gateway_url, '/'),
             'session_name' => (string) ($conn->session_name ?: 'default'),
             'api_token' => (string) ($conn->api_token_encrypted ?? ''),
+        ];
+    }
+
+    /**
+     * Check whether a configured WhatsApp gateway URL is reachable and responding.
+     *
+     * @return array{reachable: bool, status_code: ?int, message: string}
+     */
+    public function checkGatewayHealth(?string $gatewayUrl, string $driver = 'waha', string $apiToken = ''): array
+    {
+        $base = rtrim((string) $gatewayUrl, '/');
+        if ($base === '') {
+            return ['reachable' => false, 'status_code' => null, 'message' => 'Gateway URL belum diatur.'];
+        }
+
+        if (in_array($driver, ['fonnte', 'wablas', 'cloud_api', 'webhook'], true)) {
+            return ['reachable' => true, 'status_code' => 200, 'message' => 'API Gateway siap digunakan.'];
+        }
+
+        $probePaths = $driver === 'evolution'
+            ? ['/instance/fetchInstances', '/']
+            : ['/health', '/api/sessions'];
+
+        $headers = $this->gatewayHeaders($driver, $apiToken);
+
+        foreach ($probePaths as $path) {
+            try {
+                $res = Http::timeout(2)->withHeaders($headers)->get($base.$path);
+                if ($res->successful() || $res->status() === 401) {
+                    return [
+                        'reachable' => true,
+                        'status_code' => $res->status(),
+                        'message' => $res->status() === 401
+                            ? 'Gateway online (API Key diperlukan).'
+                            : 'Gateway online & siap scan QR.',
+                    ];
+                }
+            } catch (Throwable) {
+            }
+        }
+
+        return [
+            'reachable' => false,
+            'status_code' => null,
+            'message' => "Gateway [{$base}] tidak merespons. Pastikan server wa-gateway / WAHA aktif.",
         ];
     }
 
@@ -62,7 +115,7 @@ class WhatsAppService
     }
 
     /**
-     * Request a QR Code from WAHA/Evolution gateway or synthesize a quick pairing QR payload.
+     * Request a QR Code from WAHA/Evolution/Hermes wa-gateway, or issue a verification code for token APIs.
      *
      * @return array{ok: bool, qr_image_url: ?string, qr_text: ?string, message: string}
      */
@@ -74,56 +127,132 @@ class WhatsAppService
         $base = $endpoint['gateway_url'];
         $headers = $this->gatewayHeaders($driver, $endpoint['api_token']);
 
-        if ($driver === 'waha' && $base !== '') {
-            try {
-                // Ensure session exists/started first.
-                Http::timeout(8)->withHeaders($headers)->post("{$base}/api/sessions", ['name' => $session]);
+        if ($driver === 'waha') {
+            if ($base === '') {
+                $err = 'URL WhatsApp Gateway belum diisi. Isi URL gateway di Admin Panel (atau jalankan wa-gateway).';
+                $conn->update(['status' => 'pending', 'qr_payload' => null, 'last_error' => $err]);
 
-                $response = Http::timeout(10)
-                    ->withHeaders($headers)
+                return ['ok' => false, 'qr_image_url' => null, 'qr_text' => null, 'message' => $err];
+            }
+
+            try {
+                // Ensure session exists & is started.
+                $createRes = Http::timeout(8)->withHeaders($headers)->post("{$base}/api/sessions", [
+                    'name' => $session,
+                    'start' => true,
+                ]);
+                if ($createRes->status() === 409 || $createRes->status() === 422) {
+                    Http::timeout(8)->withHeaders($headers)->post("{$base}/api/sessions/{$session}/start");
+                }
+
+                // Check if session is already connected.
+                $stateRes = Http::timeout(6)->withHeaders($headers)->get("{$base}/api/sessions/{$session}");
+                if ($stateRes->successful()) {
+                    $state = strtoupper((string) ($stateRes->json('status') ?? ''));
+                    if (in_array($state, ['WORKING', 'CONNECTED'], true)) {
+                        $conn->update([
+                            'status' => 'connected',
+                            'connected_at' => now(),
+                            'qr_payload' => null,
+                            'pairing_code' => null,
+                            'last_error' => null,
+                        ]);
+
+                        return [
+                            'ok' => true,
+                            'qr_image_url' => null,
+                            'qr_text' => null,
+                            'message' => 'WhatsApp sudah terhubung ke gateway!',
+                        ];
+                    }
+                }
+
+                $response = Http::timeout(14)
+                    ->withHeaders(array_merge($headers, ['Accept' => 'application/json, image/png;q=0.9']))
                     ->get("{$base}/api/{$session}/auth/qr", ['format' => 'image']);
 
                 if ($response->successful()) {
                     $contentType = (string) $response->header('Content-Type');
-                    $dataUri = str_starts_with($contentType, 'image/')
-                        ? 'data:'.$contentType.';base64,'.base64_encode($response->body())
-                        : ($response->json('data') ?? $response->json('qr'));
+                    $statusFromJson = strtoupper((string) ($response->json('status') ?? ''));
 
-                    if (is_string($dataUri) && $dataUri !== '') {
+                    if (in_array($statusFromJson, ['WORKING', 'CONNECTED'], true)) {
+                        $conn->update([
+                            'status' => 'connected',
+                            'connected_at' => now(),
+                            'qr_payload' => null,
+                            'pairing_code' => null,
+                            'last_error' => null,
+                        ]);
+
+                        return [
+                            'ok' => true,
+                            'qr_image_url' => null,
+                            'qr_text' => null,
+                            'message' => 'WhatsApp tersambung!',
+                        ];
+                    }
+
+                    $dataUri = null;
+                    if (str_starts_with($contentType, 'image/')) {
+                        $dataUri = 'data:'.$contentType.';base64,'.base64_encode($response->body());
+                    } else {
+                        $rawData = $response->json('data') ?? $response->json('base64') ?? $response->json('qr');
+                        $dataUri = $this->normalizeQrPayload($rawData);
+                    }
+
+                    if ($dataUri !== null && $dataUri !== '') {
                         $conn->update([
                             'status' => 'qr_ready',
                             'qr_payload' => $dataUri,
+                            'pairing_code' => null,
                             'last_error' => null,
                         ]);
 
                         return [
                             'ok' => true,
                             'qr_image_url' => $dataUri,
-                            'qr_text' => null,
-                            'message' => 'QR Code diterima dari WAHA Gateway. Scan lewat WhatsApp > Perangkat Tertaut.',
+                            'qr_text' => $response->json('qr'),
+                            'message' => 'QR Code siap! Scan lewat WhatsApp > Perangkat Tertaut > Tautkan Perangkat.',
                         ];
                     }
                 }
+
+                $err = $response->json('error')
+                    ?: ('Gateway HTTP '.$response->status().': '.mb_substr($response->body(), 0, 180));
+                $conn->update(['status' => 'pending', 'qr_payload' => null, 'last_error' => $err]);
+
+                return ['ok' => false, 'qr_image_url' => null, 'qr_text' => null, 'message' => $err];
             } catch (Throwable $e) {
-                $conn->update(['last_error' => $e->getMessage()]);
+                $err = "Gagal terhubung ke gateway [{$base}]: ".$e->getMessage();
+                $conn->update(['status' => 'pending', 'qr_payload' => null, 'last_error' => $err]);
+
+                return ['ok' => false, 'qr_image_url' => null, 'qr_text' => null, 'message' => $err];
             }
         }
 
-        if ($driver === 'evolution' && $base !== '') {
+        if ($driver === 'evolution') {
+            if ($base === '') {
+                $err = 'URL Evolution API belum diisi.';
+                $conn->update(['status' => 'pending', 'qr_payload' => null, 'last_error' => $err]);
+
+                return ['ok' => false, 'qr_image_url' => null, 'qr_text' => null, 'message' => $err];
+            }
+
             try {
-                $response = Http::timeout(10)
+                $response = Http::timeout(12)
                     ->withHeaders($headers)
                     ->get("{$base}/instance/connect/{$session}");
 
                 if ($response->successful()) {
                     $base64 = $response->json('base64') ?? $response->json('qrcode.base64');
                     $code = $response->json('code') ?? $response->json('qrcode.code');
+                    $dataUri = $this->normalizeQrPayload($base64 ?: $code);
 
-                    if (is_string($base64) && $base64 !== '') {
-                        $dataUri = str_starts_with($base64, 'data:image') ? $base64 : "data:image/png;base64,{$base64}";
+                    if ($dataUri !== null && $dataUri !== '') {
                         $conn->update([
                             'status' => 'qr_ready',
                             'qr_payload' => $dataUri,
+                            'pairing_code' => null,
                             'last_error' => null,
                         ]);
 
@@ -135,12 +264,20 @@ class WhatsAppService
                         ];
                     }
                 }
+
+                $err = 'Evolution API HTTP '.$response->status().': '.mb_substr($response->body(), 0, 180);
+                $conn->update(['status' => 'pending', 'qr_payload' => null, 'last_error' => $err]);
+
+                return ['ok' => false, 'qr_image_url' => null, 'qr_text' => null, 'message' => $err];
             } catch (Throwable $e) {
-                $conn->update(['last_error' => $e->getMessage()]);
+                $err = "Gagal terhubung ke Evolution API [{$base}]: ".$e->getMessage();
+                $conn->update(['status' => 'pending', 'qr_payload' => null, 'last_error' => $err]);
+
+                return ['ok' => false, 'qr_image_url' => null, 'qr_text' => null, 'message' => $err];
             }
         }
 
-        // Fallback / API-token mode: issue a pairing code + wa.me deep-link QR payload.
+        // Token-based API drivers (Fonnte / Wablas / Cloud API / Webhook) use OTP code verification.
         $code = $this->generateVerificationCode();
         $waText = rawurlencode("HERMES-LINK {$code}");
         $waLink = "https://wa.me/{$conn->phone_number}?text={$waText}";
@@ -150,13 +287,14 @@ class WhatsAppService
             'pairing_code' => $code,
             'pairing_code_expires_at' => now()->addMinutes(15),
             'qr_payload' => $waLink,
+            'last_error' => null,
         ]);
 
         return [
             'ok' => true,
             'qr_image_url' => 'https://api.qrserver.com/v1/create-qr-code/?size=220x220&data='.rawurlencode($waLink),
             'qr_text' => $waLink,
-            'message' => "QR Link & Kode Verifikasi [{$code}] siap. Scan QR atau kirim kode ke WhatsApp lalu klik Verifikasi.",
+            'message' => "Kode verifikasi [{$code}] siap untuk driver API {$driver}.",
         ];
     }
 
@@ -173,10 +311,14 @@ class WhatsAppService
         $base = $endpoint['gateway_url'];
         $headers = $this->gatewayHeaders($driver, $endpoint['api_token']);
 
-        if ($driver === 'waha' && $base !== '') {
+        if ($driver === 'waha') {
+            if ($base === '') {
+                return ['ok' => false, 'code' => '', 'message' => 'URL WhatsApp Gateway belum diisi.'];
+            }
+
             try {
-                Http::timeout(8)->withHeaders($headers)->post("{$base}/api/sessions", ['name' => $session]);
-                $response = Http::timeout(10)
+                Http::timeout(8)->withHeaders($headers)->post("{$base}/api/sessions", ['name' => $session, 'start' => true]);
+                $response = Http::timeout(14)
                     ->withHeaders($headers)
                     ->post("{$base}/api/{$session}/auth/request-code", [
                         'phoneNumber' => $conn->phone_number,
@@ -189,6 +331,7 @@ class WhatsAppService
                             'status' => 'pairing_code',
                             'pairing_code' => $code,
                             'pairing_code_expires_at' => now()->addMinutes(10),
+                            'qr_payload' => null,
                             'last_error' => null,
                         ]);
 
@@ -199,14 +342,26 @@ class WhatsAppService
                         ];
                     }
                 }
+
+                $err = $response->json('error')
+                    ?: ('Gateway gagal membuat pairing code (HTTP '.$response->status().')');
+                $conn->update(['last_error' => $err]);
+
+                return ['ok' => false, 'code' => '', 'message' => $err];
             } catch (Throwable $e) {
                 $conn->update(['last_error' => $e->getMessage()]);
+
+                return ['ok' => false, 'code' => '', 'message' => "Gagal meminta pairing code ke [{$base}]: ".$e->getMessage()];
             }
         }
 
-        if ($driver === 'evolution' && $base !== '') {
+        if ($driver === 'evolution') {
+            if ($base === '') {
+                return ['ok' => false, 'code' => '', 'message' => 'URL Evolution API belum diisi.'];
+            }
+
             try {
-                $response = Http::timeout(10)
+                $response = Http::timeout(12)
                     ->withHeaders($headers)
                     ->get("{$base}/instance/connect/{$session}", [
                         'number' => $conn->phone_number,
@@ -219,6 +374,7 @@ class WhatsAppService
                             'status' => 'pairing_code',
                             'pairing_code' => $code,
                             'pairing_code_expires_at' => now()->addMinutes(10),
+                            'qr_payload' => null,
                             'last_error' => null,
                         ]);
 
@@ -229,8 +385,15 @@ class WhatsAppService
                         ];
                     }
                 }
+
+                $err = 'Evolution API gagal membuat pairing code (HTTP '.$response->status().')';
+                $conn->update(['last_error' => $err]);
+
+                return ['ok' => false, 'code' => '', 'message' => $err];
             } catch (Throwable $e) {
                 $conn->update(['last_error' => $e->getMessage()]);
+
+                return ['ok' => false, 'code' => '', 'message' => $e->getMessage()];
             }
         }
 
@@ -241,7 +404,6 @@ class WhatsAppService
             'pairing_code_expires_at' => now()->addMinutes(15),
         ]);
 
-        // For token-based providers (Fonnte/Wablas/Cloud API/Webhook), try delivering the verification code directly to WA.
         $delivered = $this->sendRawMessage($conn, "🔐 *Hermes Verification Code*: `{$code}`\nMasukkan kode ini di panel Hermes untuk mengaktifkan notifikasi WhatsApp.");
 
         return [
@@ -254,10 +416,97 @@ class WhatsAppService
     }
 
     /**
+     * Poll live gateway state for WAHA / Evolution connections (used for real-time auto-connect after QR scan).
+     *
+     * @return array{ok: bool, connected: bool, status: string, message: string}
+     */
+    public function checkLiveConnectionStatus(WhatsappConnection $conn): array
+    {
+        if ($conn->status === 'connected') {
+            return ['ok' => true, 'connected' => true, 'status' => 'connected', 'message' => 'WhatsApp tersambung.'];
+        }
+
+        $endpoint = $this->resolveEndpoint($conn);
+        $driver = $endpoint['driver'];
+        $base = $endpoint['gateway_url'];
+        $session = $endpoint['session_name'];
+        $headers = $this->gatewayHeaders($driver, $endpoint['api_token']);
+
+        if ($driver === 'waha' && $base !== '') {
+            try {
+                $res = Http::timeout(6)->withHeaders($headers)->get("{$base}/api/sessions/{$session}");
+                if (! $res->successful()) {
+                    return ['ok' => false, 'connected' => false, 'status' => $conn->status, 'message' => 'Gateway HTTP '.$res->status()];
+                }
+
+                $state = strtoupper((string) ($res->json('status') ?? ''));
+                if (in_array($state, ['WORKING', 'CONNECTED'], true)) {
+                    $conn->update([
+                        'status' => 'connected',
+                        'connected_at' => now(),
+                        'qr_payload' => null,
+                        'pairing_code' => null,
+                        'last_error' => null,
+                    ]);
+
+                    return ['ok' => true, 'connected' => true, 'status' => 'connected', 'message' => 'WhatsApp berhasil tersambung via Scan QR!'];
+                }
+
+                return ['ok' => true, 'connected' => false, 'status' => $conn->status, 'message' => 'Menunggu scan QR / pairing: '.($state ?: 'SCAN_QR_CODE')];
+            } catch (Throwable $e) {
+                return ['ok' => false, 'connected' => false, 'status' => $conn->status, 'message' => $e->getMessage()];
+            }
+        }
+
+        if ($driver === 'evolution' && $base !== '') {
+            try {
+                $res = Http::timeout(6)->withHeaders($headers)->get("{$base}/instance/connectionState/{$session}");
+                if (! $res->successful()) {
+                    return ['ok' => false, 'connected' => false, 'status' => $conn->status, 'message' => 'Evolution HTTP '.$res->status()];
+                }
+
+                $state = strtolower((string) ($res->json('instance.state') ?? $res->json('state') ?? ''));
+                if ($state === 'open') {
+                    $conn->update([
+                        'status' => 'connected',
+                        'connected_at' => now(),
+                        'qr_payload' => null,
+                        'pairing_code' => null,
+                        'last_error' => null,
+                    ]);
+
+                    return ['ok' => true, 'connected' => true, 'status' => 'connected', 'message' => 'Evolution instance OPEN — WhatsApp tersambung!'];
+                }
+
+                return ['ok' => true, 'connected' => false, 'status' => $conn->status, 'message' => 'Status Evolution: '.($state ?: 'connecting')];
+            } catch (Throwable $e) {
+                return ['ok' => false, 'connected' => false, 'status' => $conn->status, 'message' => $e->getMessage()];
+            }
+        }
+
+        return ['ok' => true, 'connected' => false, 'status' => $conn->status, 'message' => 'Menunggu verifikasi kode.'];
+    }
+
+    /**
      * Verify pairing code or poll WAHA/Evolution session state to mark WhatsApp as connected.
      */
     public function verifyAndConnect(WhatsappConnection $conn, ?string $submittedCode = null): array
     {
+        $endpoint = $this->resolveEndpoint($conn);
+        $driver = $endpoint['driver'];
+
+        // For WAHA/Evolution gateways, verify directly with the live gateway session first.
+        if (in_array($driver, ['waha', 'evolution'], true)) {
+            $live = $this->checkLiveConnectionStatus($conn);
+            if ($live['connected']) {
+                return ['ok' => true, 'message' => $live['message']];
+            }
+
+            if ($submittedCode === null || trim($submittedCode) === '') {
+                return ['ok' => false, 'message' => $live['message']];
+            }
+        }
+
         if ($submittedCode !== null && trim($submittedCode) !== '') {
             $expected = strtoupper(trim((string) $conn->pairing_code));
             $actual = strtoupper(trim($submittedCode));
@@ -280,6 +529,7 @@ class WhatsAppService
                 'status' => 'connected',
                 'connected_at' => now(),
                 'pairing_code' => null,
+                'qr_payload' => null,
                 'last_error' => null,
             ]);
 
@@ -289,46 +539,7 @@ class WhatsAppService
             ];
         }
 
-        // Otherwise check live status on WAHA/Evolution gateway.
-        $endpoint = $this->resolveEndpoint($conn);
-        $driver = $endpoint['driver'];
-        $base = $endpoint['gateway_url'];
-        $session = $endpoint['session_name'];
-        $headers = $this->gatewayHeaders($driver, $endpoint['api_token']);
-
-        if ($driver === 'waha' && $base !== '') {
-            try {
-                $res = Http::timeout(8)->withHeaders($headers)->get("{$base}/api/sessions/{$session}");
-                $status = strtoupper((string) ($res->json('status') ?? ''));
-                if (in_array($status, ['WORKING', 'CONNECTED'], true)) {
-                    $conn->update(['status' => 'connected', 'connected_at' => now(), 'last_error' => null]);
-
-                    return ['ok' => true, 'message' => 'WAHA session WORKING — WhatsApp tersambung!'];
-                }
-
-                return ['ok' => false, 'message' => "Status sesi WAHA saat ini: ".($status ?: 'SCAN_QR_CODE')];
-            } catch (Throwable $e) {
-                return ['ok' => false, 'message' => $e->getMessage()];
-            }
-        }
-
-        if ($driver === 'evolution' && $base !== '') {
-            try {
-                $res = Http::timeout(8)->withHeaders($headers)->get("{$base}/instance/connectionState/{$session}");
-                $state = strtolower((string) ($res->json('instance.state') ?? $res->json('state') ?? ''));
-                if ($state === 'open') {
-                    $conn->update(['status' => 'connected', 'connected_at' => now(), 'last_error' => null]);
-
-                    return ['ok' => true, 'message' => 'Evolution instance OPEN — WhatsApp tersambung!'];
-                }
-
-                return ['ok' => false, 'message' => "Status Evolution saat ini: ".($state ?: 'connecting')];
-            } catch (Throwable $e) {
-                return ['ok' => false, 'message' => $e->getMessage()];
-            }
-        }
-
-        return ['ok' => false, 'message' => 'Masukkan kode pairing atau klik Kirim Tes untuk verifikasi koneksi.'];
+        return ['ok' => false, 'message' => 'Masukkan kode verifikasi atau scan QR terlebih dahulu.'];
     }
 
     /**
@@ -431,6 +642,29 @@ class WhatsAppService
 
             return ['ok' => false, 'message' => $e->getMessage()];
         }
+    }
+
+    private function normalizeQrPayload(mixed $raw): ?string
+    {
+        if (! is_string($raw)) {
+            return null;
+        }
+
+        $trimmed = trim($raw);
+        if ($trimmed === '') {
+            return null;
+        }
+
+        if (str_starts_with($trimmed, 'data:image/') || str_starts_with($trimmed, 'https://') || str_starts_with($trimmed, 'http://')) {
+            return $trimmed;
+        }
+
+        // Detect raw base64 PNG/JPEG payloads returned without data URI prefix
+        if (strlen($trimmed) > 120 && preg_match('/^[A-Za-z0-9+\/=]+$/', $trimmed)) {
+            return 'data:image/png;base64,'.$trimmed;
+        }
+
+        return $trimmed;
     }
 
     /**

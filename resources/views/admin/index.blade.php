@@ -93,22 +93,50 @@
         <!-- System WhatsApp Gateway & Paid Workspace Billing Config -->
         <section class="grid gap-6 lg:grid-cols-2">
             <div class="rounded-2xl border border-white/[0.08] bg-[#0d1017]/80 p-6">
-                <h2 class="text-sm font-semibold text-white">System WhatsApp Gateway (Mode "Dari Sistem")</h2>
-                <p class="mt-0.5 text-xs text-zinc-400">Konfigurasi server WA Bridge bawaan platform untuk user yang memilih gateway sistem.</p>
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                        <h2 class="text-sm font-semibold text-white">System WhatsApp Gateway (Mode "Dari Sistem")</h2>
+                        <p class="mt-0.5 text-xs text-zinc-400">Terhubung ke <code>wa-gateway</code> bawaan (<code>http://127.0.0.1:3001</code>) atau WAHA/Evolution/Fonnte eksternal.</p>
+                    </div>
+                    <span class="rounded-full px-2.5 py-0.5 text-[10px] font-semibold uppercase {{ ($waGatewayHealth['reachable'] ?? false) ? 'bg-emerald-500/20 text-emerald-300' : 'bg-rose-500/20 text-rose-300' }}">
+                        {{ ($waGatewayHealth['reachable'] ?? false) ? 'Gateway Online' : 'Gateway Offline' }}
+                    </span>
+                </div>
+                <p class="mt-2 text-[11px] {{ ($waGatewayHealth['reachable'] ?? false) ? 'text-emerald-300' : 'text-amber-200' }}">
+                    {{ $waGatewayHealth['message'] ?? '' }}
+                </p>
+
                 <form method="POST" action="{{ route('admin.whatsapp-gateway.update') }}" class="mt-4 space-y-3">
                     @csrf
-                    <div>
-                        <label class="mb-1 block text-xs text-zinc-300">Gateway URL Sistem</label>
-                        <input type="url" name="gateway_url" value="{{ $controls['whatsapp_system_gateway']['gateway_url'] }}" placeholder="https://wa-gateway.qorvanta.my.id" class="w-full rounded-xl border border-white/[0.09] bg-[#07080d] px-3.5 py-2 font-mono text-xs text-white outline-none focus:border-indigo-400">
+                    <div class="grid gap-3 sm:grid-cols-2">
+                        <div>
+                            <label class="mb-1 block text-xs text-zinc-300">Driver Gateway</label>
+                            <select name="driver" class="w-full rounded-xl border border-white/[0.09] bg-[#07080d] px-3 py-2 text-xs text-white outline-none">
+                                @foreach (['waha' => 'Hermes wa-gateway / WAHA (Scan QR)', 'evolution' => 'Evolution API (Scan QR)', 'fonnte' => 'Fonnte', 'wablas' => 'Wablas', 'webhook' => 'Custom Webhook'] as $drv => $lbl)
+                                    <option value="{{ $drv }}" @selected(($controls['whatsapp_system_gateway']['driver'] ?? 'waha') === $drv)>{{ $lbl }}</option>
+                                @endforeach
+                            </select>
+                        </div>
+                        <div>
+                            <label class="mb-1 block text-xs text-zinc-300">Mode Session</label>
+                            <input type="text" name="session_name" value="{{ $controls['whatsapp_system_gateway']['session_name'] ?? 'auto' }}" placeholder="auto (per-user) atau default" class="w-full rounded-xl border border-white/[0.09] bg-[#07080d] px-3 py-2 font-mono text-xs text-white outline-none">
+                        </div>
                     </div>
                     <div>
-                        <label class="mb-1 block text-xs text-zinc-300">Bearer Token (Opsional)</label>
-                        <input type="password" name="bearer_token" value="{{ $controls['whatsapp_system_gateway']['bearer_token'] }}" placeholder="Token rahasia gateway" class="w-full rounded-xl border border-white/[0.09] bg-[#07080d] px-3.5 py-2 font-mono text-xs text-white outline-none focus:border-indigo-400">
+                        <label class="mb-1 block text-xs text-zinc-300">Gateway URL Sistem</label>
+                        <input type="url" name="gateway_url" value="{{ $controls['whatsapp_system_gateway']['gateway_url'] }}" placeholder="http://127.0.0.1:3001" class="w-full rounded-xl border border-white/[0.09] bg-[#07080d] px-3.5 py-2 font-mono text-xs text-white outline-none focus:border-indigo-400">
+                    </div>
+                    <div>
+                        <label class="mb-1 block text-xs text-zinc-300">API Key / Bearer Token (Opsional)</label>
+                        <input type="password" name="bearer_token" value="{{ $controls['whatsapp_system_gateway']['bearer_token'] }}" placeholder="Kosongkan jika wa-gateway tanpa key" class="w-full rounded-xl border border-white/[0.09] bg-[#07080d] px-3.5 py-2 font-mono text-xs text-white outline-none focus:border-indigo-400">
                     </div>
                     <label class="inline-flex cursor-pointer items-center gap-2 text-xs text-zinc-300">
                         <input type="checkbox" name="enabled" value="1" @checked($controls['whatsapp_system_gateway']['enabled']) class="rounded border-white/20 bg-[#07080d]">
                         <span>Aktifkan Gateway Sistem untuk User</span>
                     </label>
+                    <div class="rounded-xl border border-white/[0.07] bg-[#07080d]/70 p-2.5 font-mono text-[10px] text-zinc-400">
+                        Startup command built-in gateway: <span class="text-cyan-300">(cd wa-gateway && npm install && node server.js &)</span>
+                    </div>
                     <div>
                         <button type="submit" class="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-500">
                             Simpan Gateway Sistem

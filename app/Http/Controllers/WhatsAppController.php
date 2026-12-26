@@ -7,6 +7,7 @@ use App\Models\Workspace;
 use App\Services\AuditLogService;
 use App\Services\PlatformControlService;
 use App\Services\WhatsAppService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Schema;
@@ -35,11 +36,17 @@ class WhatsAppController extends Controller
             : collect();
 
         $systemGateway = $this->platformControl->all()['whatsapp_system_gateway'] ?? [];
+        $systemHealth = $this->whatsApp->checkGatewayHealth(
+            $systemGateway['gateway_url'] ?? null,
+            (string) ($systemGateway['driver'] ?? 'waha'),
+            (string) ($systemGateway['api_token'] ?? ''),
+        );
 
         return view('whatsapp.index', [
             'ready' => $ready,
             'connections' => $connections,
             'systemGateway' => $systemGateway,
+            'systemHealth' => $systemHealth,
         ]);
     }
 
@@ -68,7 +75,13 @@ class WhatsAppController extends Controller
 
         if ($mode === 'system' && empty($systemGateway['gateway_url'])) {
             return back()->withInput()->withErrors([
-                'gateway_mode' => 'Gateway sistem belum dikonfigurasi oleh Admin. Pilih "Punya Sendiri" atau minta Admin mengisi URL gateway sistem di Admin Panel.',
+                'gateway_mode' => 'Gateway sistem belum dikonfigurasi oleh Admin. Pilih "Punya Sendiri" atau isi URL gateway sistem di Admin Panel.',
+            ]);
+        }
+
+        if ($mode === 'custom' && in_array($validated['driver'] ?? 'waha', ['waha', 'evolution', 'webhook', 'cloud_api'], true) && empty($validated['gateway_url'])) {
+            return back()->withInput()->withErrors([
+                'gateway_url' => 'URL Gateway wajib diisi jika memilih Punya Sendiri untuk driver '.$validated['driver'].'.',
             ]);
         }
 
@@ -77,6 +90,7 @@ class WhatsAppController extends Controller
             return back()->withInput()->withErrors(['phone_number' => 'Nomor WhatsApp tidak valid (contoh: 081234567890 atau 6281234567890).']);
         }
 
+        $sysSession = trim((string) ($systemGateway['session_name'] ?? 'auto'));
         $attributes = [
             'workspace_id' => $workspace->id,
             'user_id' => $request->user()->id,
@@ -84,7 +98,7 @@ class WhatsAppController extends Controller
             'driver' => $mode === 'system' ? ($systemGateway['driver'] ?? 'waha') : ($validated['driver'] ?? 'waha'),
             'gateway_url' => $mode === 'system' ? null : ($validated['gateway_url'] ?: null),
             'session_name' => $mode === 'system'
-                ? ($systemGateway['session_name'] ?? 'default')
+                ? ($sysSession === 'auto' ? 'default' : ($sysSession ?: 'default'))
                 : (trim((string) ($validated['session_name'] ?? '')) ?: 'default'),
             'phone_number' => $phone,
             'api_token_encrypted' => $mode === 'system'
@@ -98,11 +112,11 @@ class WhatsAppController extends Controller
             $attributes['gateway_mode'] = $mode;
         }
 
-        if (Schema::hasColumn('whatsapp_connections', 'gateway_mode')) {
-            $attributes['gateway_mode'] = $mode;
-        }
-
         $conn = WhatsappConnection::create($attributes);
+
+        if ($mode === 'system' && $sysSession === 'auto') {
+            $conn->update(['session_name' => "hermes_u{$request->user()->id}_{$conn->id}"]);
+        }
 
         $this->auditLogService->record(
             action: 'whatsapp.connection_created',
@@ -115,12 +129,18 @@ class WhatsAppController extends Controller
 
         if ($validated['link_method'] === 'qr') {
             $qr = $this->whatsApp->requestQrCode($conn);
+            if (! $qr['ok']) {
+                return redirect()->route('whatsapp.index')->withErrors(['whatsapp' => $qr['message']]);
+            }
 
             return redirect()->route('whatsapp.index')->with('status', $qr['message']);
         }
 
         if ($validated['link_method'] === 'code') {
             $codeRes = $this->whatsApp->requestPairingCode($conn);
+            if (! $codeRes['ok']) {
+                return redirect()->route('whatsapp.index')->withErrors(['whatsapp' => $codeRes['message']]);
+            }
 
             return redirect()->route('whatsapp.index')->with('status', $codeRes['message']);
         }
@@ -140,6 +160,10 @@ class WhatsAppController extends Controller
         $this->authorizeOwner($request, $connection);
         $res = $this->whatsApp->requestQrCode($connection);
 
+        if (! $res['ok']) {
+            return redirect()->route('whatsapp.index')->withErrors(['whatsapp' => $res['message']]);
+        }
+
         return redirect()->route('whatsapp.index')->with('status', $res['message']);
     }
 
@@ -148,7 +172,24 @@ class WhatsAppController extends Controller
         $this->authorizeOwner($request, $connection);
         $res = $this->whatsApp->requestPairingCode($connection);
 
+        if (! $res['ok']) {
+            return redirect()->route('whatsapp.index')->withErrors(['whatsapp' => $res['message']]);
+        }
+
         return redirect()->route('whatsapp.index')->with('status', $res['message']);
+    }
+
+    public function status(Request $request, WhatsappConnection $connection): JsonResponse
+    {
+        $this->authorizeOwner($request, $connection);
+        $live = $this->whatsApp->checkLiveConnectionStatus($connection);
+
+        return response()->json([
+            'ok' => $live['ok'],
+            'connected' => $live['connected'],
+            'status' => $live['status'],
+            'message' => $live['message'],
+        ]);
     }
 
     public function verify(Request $request, WhatsappConnection $connection): RedirectResponse

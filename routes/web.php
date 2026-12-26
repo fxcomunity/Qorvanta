@@ -161,6 +161,7 @@ Route::middleware(['auth', 'workspace.active'])->group(function (): void {
     Route::post('/whatsapp', [WhatsAppController::class, 'store'])->name('whatsapp.store');
     Route::post('/whatsapp/{connection}/qr', [WhatsAppController::class, 'generateQr'])->name('whatsapp.qr');
     Route::post('/whatsapp/{connection}/code', [WhatsAppController::class, 'generateCode'])->name('whatsapp.code');
+    Route::get('/whatsapp/{connection}/status', [WhatsAppController::class, 'status'])->name('whatsapp.status');
     Route::post('/whatsapp/{connection}/verify', [WhatsAppController::class, 'verify'])->name('whatsapp.verify');
     Route::post('/whatsapp/{connection}/test', [WhatsAppController::class, 'sendTest'])->name('whatsapp.test');
     Route::post('/whatsapp/{connection}/toggle', [WhatsAppController::class, 'toggleNotify'])->name('whatsapp.toggle');

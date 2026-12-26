@@ -36,10 +36,10 @@ class PlatformControlService
                     'updated_at' => null,
                 ],
                 'whatsapp_system_gateway' => [
-                    'enabled' => (bool) env('HERMES_WA_SYSTEM_ENABLED', false),
+                    'enabled' => (bool) env('HERMES_WA_SYSTEM_ENABLED', true),
                     'driver' => env('HERMES_WA_SYSTEM_DRIVER', 'waha'),
-                    'gateway_url' => env('HERMES_WA_SYSTEM_URL', ''),
-                    'session_name' => env('HERMES_WA_SYSTEM_SESSION', 'default'),
+                    'gateway_url' => env('HERMES_WA_SYSTEM_URL', 'http://127.0.0.1:3001'),
+                    'session_name' => env('HERMES_WA_SYSTEM_SESSION', 'auto'),
                     'api_token' => env('HERMES_WA_SYSTEM_TOKEN', ''),
                     'bearer_token' => env('HERMES_WA_SYSTEM_TOKEN', ''),
                 ],

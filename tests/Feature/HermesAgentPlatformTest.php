@@ -778,26 +778,59 @@ class HermesAgentPlatformTest extends TestCase
         // Admin configures System WhatsApp Gateway.
         $this->actingAs($admin)
             ->post(route('admin.whatsapp-gateway.update'), [
-                'gateway_url' => 'https://sys-wa.qorvanta.my.id/send',
+                'driver' => 'waha',
+                'gateway_url' => 'https://sys-wa.qorvanta.my.id',
+                'session_name' => 'auto',
                 'bearer_token' => 'sys-secret-123',
                 'enabled' => '1',
             ])
             ->assertRedirect(route('admin.index'));
 
-        // Member selects 'system' gateway mode without specifying custom gateway_url.
+        Http::fake([
+            'https://sys-wa.qorvanta.my.id/api/sessions' => Http::response(['status' => 'SCAN_QR_CODE'], 200),
+            'https://sys-wa.qorvanta.my.id/api/sessions/hermes_u*' => Http::sequence()
+                ->push(['status' => 'SCAN_QR_CODE'], 200)
+                ->push(['status' => 'SCAN_QR_CODE'], 200)
+                ->push(['status' => 'WORKING'], 200),
+            'https://sys-wa.qorvanta.my.id/api/hermes_u*' => Http::response([
+                'ok' => true,
+                'status' => 'SCAN_QR_CODE',
+                'data' => 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+            ], 200),
+        ]);
+
+        // Member selects 'system' gateway mode without specifying custom gateway_url & gets real scannable QR.
         $this->actingAs($member)
             ->post(route('whatsapp.store'), [
                 'label' => 'WA Sistem HP',
                 'gateway_mode' => 'system',
-                'driver' => 'fonnte',
                 'phone_number' => '081987654321',
-                'link_method' => 'code',
+                'link_method' => 'qr',
             ])
-            ->assertRedirect(route('whatsapp.index'));
+            ->assertRedirect(route('whatsapp.index'))
+            ->assertSessionHasNoErrors();
 
         $conn = \App\Models\WhatsappConnection::where('label', 'WA Sistem HP')->firstOrFail();
         $this->assertSame('system', $conn->gateway_mode);
         $this->assertSame('6281987654321', $conn->phone_number);
+        $this->assertSame('qr_ready', $conn->status);
+        $this->assertStringStartsWith('data:image/png;base64,', (string) $conn->qr_payload);
+        $this->assertNull($conn->pairing_code);
+
+        // Live status polling detects WORKING and automatically flips connection to 'connected'!
+        $this->actingAs($member)
+            ->getJson(route('whatsapp.status', $conn))
+            ->assertOk()
+            ->assertJson(['connected' => false, 'status' => 'qr_ready']);
+
+        $this->actingAs($member)
+            ->getJson(route('whatsapp.status', $conn))
+            ->assertOk()
+            ->assertJson(['connected' => true, 'status' => 'connected']);
+
+        $this->assertSame('connected', $conn->fresh()->status);
+        $this->assertFileExists(base_path('wa-gateway/server.js'));
+        $this->assertFileExists(base_path('wa-gateway/package.json'));
     }
 
     public function test_email_account_send_tool_and_drive_backup_zip_creation(): void

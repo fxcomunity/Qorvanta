@@ -1,0 +1,16 @@
+{
+  "name": "hermes-wa-gateway",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Built-in WhatsApp Web Multi-Device Gateway (WAHA-compatible REST API) for Qorvanta Hermes",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "@whiskeysockets/baileys": "^6.7.16",
+    "express": "^4.21.2",
+    "pino": "^9.6.0",
+    "qrcode": "^1.5.4"
+  }
+}
